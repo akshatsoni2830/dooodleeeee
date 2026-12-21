@@ -78,7 +78,7 @@ export default function Home() {
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     const input = event.target, scan = input.files?.[0];
     if (!scan) return;
-    setBusy(true); setMessage("Reading handwriting with your custom model...");
+    setBusy(true); setMessage("Reading handwriting...");
     const body = new FormData(); body.append("scan", scan);
     try {
       const response = await fetch(`${API}/notes`, { method: "POST", body });
@@ -202,7 +202,7 @@ export default function Home() {
         {notes.map(note => <article className="note-card" key={note.id} style={{ left: note.canvas_x, top: note.canvas_y }} onPointerDown={e => down(e, note)}>
           <small>{note.scan_date} / {note.subject || "Unsorted"}{note.topic && ` / ${note.topic}`}</small>
           <input className="title-input" {...field(`notes/${note.id}/title`, note.title)} />
-          <img src={`${API}/uploads/${note.image_path}`} alt="Original handwritten scan" />
+          <img src={`${API}/uploads/${note.image_path}`} alt="Handwritten scan preview" />
           {note.blocks.map(block => <textarea key={block.id} {...field(`blocks/${block.id}/content`, block.content)} />)}
         </article>)}
       </div>
@@ -260,7 +260,7 @@ export default function Home() {
           <button className="btn btn-icon btn-secondary" onClick={closeNote}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></button>
         </div>
         <div className="panel-body">
-          <div className="panel-scan"><div className="panel-scan-frame"><img src={`${API}/uploads/${selected.image_path}`} alt="Original handwritten scan" /></div></div>
+          <div className="panel-scan"><div className="panel-scan-frame"><img src={`${API}/uploads/${selected.image_path}`} alt="Handwritten scan preview" /></div></div>
           <div className="panel-blocks">
             {selected.blocks.map((block, i) => <div className="field" key={block.id}><label>Line {i + 1}</label><textarea className="input" {...field(`blocks/${block.id}/content`, block.content)} /></div>)}
             {selected.blocks.length === 0 && <p className="text-muted">No text detected on this page.</p>}
