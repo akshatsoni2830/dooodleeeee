@@ -57,22 +57,35 @@ def detector():
         raise ModelUnavailable("PaddleOCR is unavailable. Install backend requirements.") from exc
 
 
-def transcribe(image: Image.Image) -> list[str]:
-    import torch
-
-    page = clean_page(image)
+def detect_line_boxes(page: Image.Image) -> list[tuple[int, int, int, int]]:
+    """Return all candidate crop rectangles in the detector's original order."""
     found = detector().ocr(np.asarray(page.convert("RGB")), cls=True)[0] or []
-    processor, model, device = recognizer()
-    lines = []
+    boxes = []
     for item in found:
         points = np.asarray(item[0], dtype=int)
         left, top = points.min(axis=0)
         right, bottom = points.max(axis=0)
-        crop = page.crop((left, top, right + 1, bottom + 1)).convert("RGB")
+        boxes.append((int(left), int(top), int(right + 1), int(bottom + 1)))
+    return boxes
+
+
+def recognize_crops(
+    page: Image.Image, boxes: list[tuple[int, int, int, int]]
+) -> list[str]:
+    """Recognize each crop, preserving empty outputs for diagnostic accounting."""
+    import torch
+
+    processor, model, device = recognizer()
+    lines = []
+    for box in boxes:
+        crop = page.crop(box).convert("RGB")
         pixels = processor(images=crop, return_tensors="pt").pixel_values.to(device)
         with torch.inference_mode():
             tokens = model.generate(pixels, max_new_tokens=96)
-        text = processor.batch_decode(tokens, skip_special_tokens=True)[0].strip()
-        if text:
-            lines.append(text)
+        lines.append(processor.batch_decode(tokens, skip_special_tokens=True)[0].strip())
     return lines
+
+
+def transcribe(image: Image.Image) -> list[str]:
+    page = clean_page(image)
+    return [text for text in recognize_crops(page, detect_line_boxes(page)) if text]

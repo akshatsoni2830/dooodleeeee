@@ -60,3 +60,39 @@ python -m unittest backend.test_evaluate_pages
 
 Supplied predictions are explicitly labeled in the report; they do not measure
 real OCR accuracy.
+
+## Oracle crops: isolate the source of errors
+
+For diagnosis, add a `lines` array to each manifest record. Put the lines in
+human reading order. Each `box` is `[left, top, right, bottom]` in full-page
+integer pixels **after EXIF orientation**; right and bottom are exclusive.
+The existing page `text` must equal the line texts joined in order after
+normalization. Use `lines: []` and `text: ""` for blank controls.
+
+```json
+{"id":"page-001","image":"pages/page-001.png","text":"First line.\nSecond line.","lines":[{"box":[15,40,200,68],"text":"First line."},{"box":[17,85,228,112],"text":"Second line."}]}
+```
+
+```sh
+python -m backend.training.evaluate_oracle_pages --manifest /path/to/pages.jsonl > /path/to/oracle.json
+```
+
+- **End to end**: the production image path with detector boxes and output order.
+- **Oracle crops**: the same OCR model and twice-cleaned page, with labeled
+  boxes and order. Useful as a recognition diagnostic, not a guaranteed upper
+  bound: differences in crop padding or annotation can help or hurt detection-
+  based recognition.
+- **Geometry**: precision and recall use one-to-one maximum-cardinality matches
+  on axis-aligned crop bounding boxes at IoU ≥ 0.5 by default (override with
+  `--iou-threshold`). The detector count includes every crop candidate, even
+  when the recognizer returns an empty string. Reading-order inversion rate
+  counts the fraction of matched within-page pairs returned in reverse order;
+  unmatched lines affect precision/recall, not this order score. Undefined
+  rates are null. Geometry is not inferred from OCR text.
+
+No ground truth, predictions, or scan paths are written to the report. Synthetic
+fixtures check the implementation, not real accuracy. Run both fixture suites:
+
+```sh
+python -m unittest backend.test_evaluate_pages backend.test_evaluate_oracle_pages
+```

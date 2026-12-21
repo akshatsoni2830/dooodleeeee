@@ -40,17 +40,18 @@ def read_records(path: Path) -> Iterable[tuple[str, dict]]:
         raise ValueError(f"{path}: no records")
 
 
+def parse_page(page_id: str, row: dict, base: Path) -> Page:
+    image, text = row.get("image"), row.get("text")
+    if not isinstance(image, str) or not image.strip() or not isinstance(text, str):
+        raise ValueError(f"Page {page_id!r}: expected image path and string text")
+    image_path = Path(image)
+    if image_path.is_absolute() or image_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise ValueError(f"Page {page_id!r}: expected a relative .png, .jpg, .jpeg or .webp image")
+    return Page(page_id, base / image_path, text)
+
+
 def load_pages(manifest: Path) -> list[Page]:
-    pages = []
-    for page_id, row in read_records(manifest):
-        image, text = row.get("image"), row.get("text")
-        if not isinstance(image, str) or not image.strip() or not isinstance(text, str):
-            raise ValueError(f"Page {page_id!r}: expected image path and string text")
-        image_path = Path(image)
-        if image_path.is_absolute() or image_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
-            raise ValueError(f"Page {page_id!r}: expected a relative .png, .jpg, .jpeg or .webp image")
-        pages.append(Page(page_id, manifest.parent / image_path, text))
-    return pages
+    return [parse_page(page_id, row, manifest.parent) for page_id, row in read_records(manifest)]
 
 
 def load_predictions(predictions: Path, page_ids: set[str]) -> dict[str, str]:
