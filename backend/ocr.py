@@ -15,9 +15,11 @@ import numpy as np
 from PIL import Image, ImageEnhance, ImageOps
 
 try:
-    from .line_layout import clean_single_column_boxes
+    from .line_layout import covers, ink_line_boxes, straighten
+    from .punctuation import close_punctuation
 except ImportError:  # Supports `python backend/app.py`.
-    from line_layout import clean_single_column_boxes
+    from line_layout import covers, ink_line_boxes, straighten
+    from punctuation import close_punctuation
 
 
 class ModelUnavailable(RuntimeError):
@@ -63,11 +65,7 @@ def detector():
 
 
 def detect_line_boxes(page: Image.Image) -> list[tuple[int, int, int, int]]:
-    """Use complete lines on clean pages; keep Paddle's order on other pages."""
-    if os.environ.get("DOOOODLE_OCR_LAYOUT") != "paddle":
-        clean_boxes = clean_single_column_boxes(page)
-        if clean_boxes is not None:
-            return clean_boxes
+    """Use whole lines found from the ink; keep Paddle's boxes and order when they are not a safe choice."""
     found = detector().ocr(np.asarray(page.convert("RGB")), cls=True)[0] or []
     boxes = []
     for item in found:
@@ -75,6 +73,10 @@ def detect_line_boxes(page: Image.Image) -> list[tuple[int, int, int, int]]:
         left, top = points.min(axis=0)
         right, bottom = points.max(axis=0)
         boxes.append((int(left), int(top), int(right + 1), int(bottom + 1)))
+    if os.environ.get("DOOOODLE_OCR_LAYOUT") != "paddle":
+        lines = ink_line_boxes(page)
+        if lines and covers(lines, boxes):  # never give up text that Paddle did find
+            return lines
     return boxes
 
 
@@ -91,10 +93,10 @@ def recognize_crops(
         pixels = processor(images=crop, return_tensors="pt").pixel_values.to(device)
         with torch.inference_mode():
             tokens = model.generate(pixels, max_new_tokens=96)
-        lines.append(processor.batch_decode(tokens, skip_special_tokens=True)[0].strip())
+        lines.append(close_punctuation(processor.batch_decode(tokens, skip_special_tokens=True)[0].strip()))
     return lines
 
 
 def transcribe(image: Image.Image) -> list[str]:
-    page = clean_page(image)
+    page = straighten(clean_page(image))
     return [text for text in recognize_crops(page, detect_line_boxes(page)) if text]

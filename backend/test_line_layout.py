@@ -1,8 +1,9 @@
 import unittest
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
-from backend.line_layout import clean_single_column_boxes
+from backend.line_layout import covers, ink_line_boxes, straighten
+from backend.punctuation import close_punctuation
 
 
 class CleanLayoutTests(unittest.TestCase):
@@ -33,7 +34,7 @@ class CleanLayoutTests(unittest.TestCase):
         return image
 
     def test_clean_page_groups_words_and_keeps_five_lines_in_order(self):
-        boxes = clean_single_column_boxes(self.draw_lines())
+        boxes = ink_line_boxes(self.draw_lines())
         self.assertIsNotNone(boxes)
         self.assertEqual(len(boxes), 5)
         for i, (left, top, right, bottom) in enumerate(boxes):
@@ -46,16 +47,76 @@ class CleanLayoutTests(unittest.TestCase):
                 self.assertGreater(top, boxes[i - 1][3])
 
     def test_two_column_page_falls_back_instead_of_merging_columns(self):
-        self.assertIsNone(clean_single_column_boxes(self.draw_lines(columns=True)))
+        self.assertIsNone(ink_line_boxes(self.draw_lines(columns=True)))
 
     def test_mixed_page_falls_back(self):
-        self.assertIsNone(clean_single_column_boxes(self.draw_lines(mixed=True)))
+        self.assertIsNone(ink_line_boxes(self.draw_lines(mixed=True)))
 
-    def test_blank_and_ruled_pages_fall_back(self):
-        self.assertIsNone(clean_single_column_boxes(Image.new("L", (1000, 480), 255)))
+    def test_blank_page_falls_back(self):
+        self.assertIsNone(ink_line_boxes(Image.new("L", (1000, 480), 255)))
+
+    def ruled(self, image):
+        draw = ImageDraw.Draw(image)
+        for y in range(70, 480, 80):
+            draw.line((0, y, 999, y), fill=120, width=3)
+        draw.line((25, 0, 25, 479), fill=120, width=3)
+        return image
+
+    def test_ruled_paper_and_margins_are_not_taken_for_writing(self):
+        plain, ruled = ink_line_boxes(self.draw_lines()), ink_line_boxes(self.ruled(self.draw_lines()))
+        self.assertEqual(len(ruled), 5)
+        for (left, _, right, _), (left_ruled, _, right_ruled, _) in zip(plain, ruled):
+            self.assertAlmostEqual(left, left_ruled, delta=8)  # a margin inside the box would be read as "I"
+            self.assertAlmostEqual(right, right_ruled, delta=8)
+
+    def test_shadows_do_not_hide_lines(self):
+        page = self.draw_lines()
+        shadow = Image.linear_gradient("L").rotate(90).resize(page.size).point(lambda value: 150 + value * 105 // 255)
+        self.assertEqual(len(ink_line_boxes(ImageChops.multiply(page, shadow))), 5)
+
+    def test_descender_tails_are_not_extra_lines(self):
         image = self.draw_lines()
-        ImageDraw.Draw(image).line((10, 70, 950, 70), fill=20, width=3)
-        self.assertIsNone(clean_single_column_boxes(image))
+        draw = ImageDraw.Draw(image)
+        for y in (120, 280):
+            for x in (150, 160, 170, 400):
+                draw.line((x, y + 32, x - 6, y + 58), fill=30, width=4)
+        self.assertEqual(len(ink_line_boxes(image)), 5)
+
+    def test_short_lines_are_kept(self):
+        image = self.draw_lines()
+        ImageDraw.Draw(image).rectangle((130, 195, 999, 235), fill=255)  # leave only a few letters of line three
+        self.assertEqual(len(ink_line_boxes(image)), 5)
+
+    def test_small_tilt_is_removed_and_level_pages_are_untouched(self):
+        level = self.draw_lines()
+        self.assertIs(straighten(level), level)
+        blank = Image.new("L", (1000, 480), 255)
+        self.assertIs(straighten(blank), blank)
+        for angle in (-3, 2):
+            tilted = level.rotate(angle, expand=True, fillcolor=255)
+            fixed = straighten(tilted)
+            self.assertIsNot(fixed, tilted)
+            self.assertEqual(len(ink_line_boxes(fixed)), 5)
+            self.assertIs(straighten(fixed), fixed, "nothing should be left to correct")
+
+    def test_lines_must_cover_what_the_other_detector_found(self):
+        lines = [(0, 0, 500, 40), (0, 80, 500, 120)]
+        self.assertTrue(covers(lines, []))
+        self.assertTrue(covers(lines, [(10, 2, 200, 38), (210, 2, 480, 38), (10, 84, 480, 118)]))
+        self.assertFalse(covers(lines, [(10, 2, 200, 38), (600, 0, 900, 40), (600, 80, 900, 120)]))
+
+
+class PunctuationTests(unittest.TestCase):
+    def test_only_spaces_around_punctuation_are_removed(self):
+        for read, expected in (
+            ("Yes , I think so .", "Yes, I think so."), ("Why ? Because !", "Why? Because!"), ("wait . . .", "wait..."),
+            ('" But , " he said .', '"But," he said.'), ('" But Ethel and me', '"But Ethel and me'), ('come home . "', 'come home."'),
+            ("a sea - sized .5 of 3.14", "a sea - sized .5 of 3.14"), ("already, fine.", "already, fine."), ("", ""),
+            ('<a href="x.html">Home</a>', '<a href="x.html">Home</a>'), ('<h1 class="big">Hi, you!</h1>', '<h1 class="big">Hi, you!</h1>'),
+        ):
+            with self.subTest(read=read):
+                self.assertEqual(close_punctuation(read), expected)
+                self.assertEqual(close_punctuation(read).replace(" ", ""), read.replace(" ", ""), "no character may be added or lost")
 
 
 if __name__ == "__main__":
