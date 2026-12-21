@@ -1,13 +1,22 @@
+# The reading stack is pinned to the versions the accuracy results were measured with.
+# Newer ones install but break it: PaddlePaddle 2.6 needs an old protobuf that newer transformers cannot use,
+# and it was built for numpy 1.
+paddleocr==2.10.0
+paddlepaddle==2.6.2
+transformers==4.46.3
+sentencepiece==0.2.0
+numpy==1.26.4
+opencv-python==4.10.0.84
+opencv-contrib-python==4.10.0.84
+opencv-python-headless==4.10.0.84
+Pillow>=11,<12
+pypdfium2==4.30.0
+torch>=2.2
+
 Flask>=3.0,<4
 flask-cors>=4.0,<5
-Pillow>=10,<12
-pypdfium2>=4,<6
-numpy>=1.26,<3
-opencv-python>=4.9,<5
-paddleocr>=2.8,<3
-paddlepaddle>=2.6,<3
-transformers>=4.46,<5
-sentencepiece>=0.2,<1
+
+# Only for backend/training
 datasets>=3.0,<4
 accelerate>=1.0,<2
 evaluate>=0.4,<1
