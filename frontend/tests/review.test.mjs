@@ -86,7 +86,7 @@ test("a flag is local, labelled, survives a reload and never touches the note", 
   assert.deepEqual(await cards(), ["First"]);
   assert.deepEqual(await card("First").locator(".review-reason").allTextContents(), ["1 line flagged by you"]);
   const stored = await page.evaluate(() => Object.entries(localStorage));
-  assert.deepEqual(stored, [["doooodle:review-flags:http://localhost:5000", JSON.stringify(["scan-1.png/11"])]]);
+  assert.deepEqual(stored, [["doooodle:review-flags:" + (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000"), JSON.stringify(["scan-1.png/11"])]]);
 
   await card("First").click();
   await unflag(2).click();

@@ -106,7 +106,8 @@ npm test
 ```
 
 These browser tests fake the API, so your notes are never touched. If the frontend is on another port,
-first set it with `$env:APP_URL = "http://localhost:3100"`.
+first set it with `$env:APP_URL = "http://localhost:3100"`. If the frontend was built with a custom API URL,
+use the same NEXT_PUBLIC_API_URL while running the tests.
 
 ## Handwriting model
 
