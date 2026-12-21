@@ -1,10 +1,11 @@
 """Checks for adding a line by hand, on throwaway databases. Run: python backend/test_add_line.py"""
 import sys
 import threading
+import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_imports import LEGACY, app, db, fresh, rows  # noqa: E402  also stubs the OCR models
+from api_fixture import LEGACY, app, db, fresh, function_tests, pdf, rows, send  # noqa: E402
 
 HTML = '\t  <li class="a">Tom &amp; "Jerry" \u2014 5 < 6, it\'s  OK</li>  \n    </ul> '
 NEW = 2**40
@@ -114,8 +115,27 @@ def test_legacy_notes_with_gaps_or_repeated_order_numbers():
     assert stored(client, 7) == [(9, "old corrected line"), (NEW, "new"), (20, "same number"), (21, "after a gap")]
 
 
+def test_import_a_pdf_add_a_missed_line_and_reopen():
+    client, data = fresh(), pdf("ok", "missing", "blank", "ok")
+    app.transcribe = lambda image: [] if image.getextrema() == (255, 255) else ["first line", "third line"]
+    first, blank, last = send(client, data, "notebook.pdf").get_json()
+    assert add(client, "second line", first["blocks"][1]["id"], NEW, first["id"]).status_code == 200
+    assert add(client, HTML, None, NEW + 1, blank["id"]).status_code == 200
+    assert client.patch(f"/blocks/{NEW}", json={"content": "second line, corrected"}).status_code == 200
+
+    db.init_db()  # what a restart does
+    notes = {note["id"]: note for note in app.app.test_client().get("/notes").get_json()}
+    text = {key: [block["content"] for block in note["blocks"]] for key, note in notes.items()}
+    assert text == {first["id"]: ["first line", "second line, corrected", "third line"], blank["id"]: [HTML], last["id"]: ["first line", "third line"]}
+    for before in (first, blank, last):
+        assert notes[before["id"]]["source"] == before["source"], "adding a line must not change what the import reported"
+        assert client.get(f"/uploads/{before['image_path']}").status_code == 200
+    assert [page["page_number"] for page in first["source"]["failed_pages"]] == [2] and blank["source"]["blank_pages"] == [3]
+    [original] = app.ORIGINALS.iterdir()
+    assert original.read_bytes() == data
+
+
+load_tests = function_tests(globals())
+
 if __name__ == "__main__":
-    for name, check in list(globals().items()):
-        if name.startswith("test_"):
-            check()
-            print("ok", name)
+    unittest.main()

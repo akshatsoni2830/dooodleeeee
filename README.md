@@ -23,7 +23,8 @@ Open `http://localhost:3000`. Files and SQLite data remain in `backend/data/` an
 Each upload is kept unchanged in `backend/data/originals/`, which the API never serves; `backend/uploads/`
 holds the processed previews. If some pages of a PDF cannot be read, the good pages are imported and the
 failed page numbers are shown. A page that only looks blank is imported and labelled. Starting the API adds two tables to an existing database and changes no
-existing table. To check imports on synthetic files, run `python backend\test_imports.py`.
+existing table. To run every backend test on synthetic
+files and throwaway databases, run `python -m unittest discover -b -s backend -t .` from the repo folder.
 
 The frontend connects to the API on `http://localhost:5000` by default. No environment
 file or public tunnel is needed for a local run. If your existing checkout has

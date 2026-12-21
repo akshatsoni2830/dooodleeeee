@@ -1,10 +1,10 @@
+import sys
 import tempfile
+import unittest
 from pathlib import Path
 
-try:
-    from . import db
-except ImportError:
-    import db
+sys.path.insert(0, str(Path(__file__).parent))
+from api_fixture import db, function_tests  # noqa: E402
 
 
 def test_database_creates_note_and_blocks():
@@ -16,6 +16,7 @@ def test_database_creates_note_and_blocks():
         assert {"notes", "blocks", "imports", "import_pages"} <= tables
 
 
+load_tests = function_tests(globals())
+
 if __name__ == "__main__":
-    test_database_creates_note_and_blocks()
-    print("database check passed")
+    unittest.main()
