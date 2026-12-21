@@ -16,8 +16,10 @@ from PIL import Image, ImageEnhance, ImageOps
 
 try:
     from .line_layout import clean_single_column_boxes
+    from .fragment_layout import merge_paddle_fragments
 except ImportError:  # Supports `python backend/app.py`.
     from line_layout import clean_single_column_boxes
+    from fragment_layout import merge_paddle_fragments
 
 
 class ModelUnavailable(RuntimeError):
@@ -75,7 +77,9 @@ def detect_line_boxes(page: Image.Image) -> list[tuple[int, int, int, int]]:
         left, top = points.min(axis=0)
         right, bottom = points.max(axis=0)
         boxes.append((int(left), int(top), int(right + 1), int(bottom + 1)))
-    return boxes
+    if os.environ.get("DOOOODLE_OCR_LAYOUT") == "paddle" or os.environ.get("DOOOODLE_OCR_PADDLE_GROUPING") == "off":
+        return boxes
+    return merge_paddle_fragments(boxes)
 
 
 def recognize_crops(
