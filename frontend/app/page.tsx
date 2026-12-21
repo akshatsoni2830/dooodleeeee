@@ -1,8 +1,8 @@
 "use client";
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 const API = (process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:5000").replace(/\/+$/, "");
-type Block = { id: number; content: string };
+type Block = { id: number; content: string; added?: boolean }; // added: typed here and not confirmed by the API yet
 type Note = { id: number; title: string; scan_date: string; subject: string; topic: string; image_path: string; canvas_x: number; canvas_y: number; blocks: Block[]; source?: Source | null };
 type Source = { page_number: number; page_count: number; failed_pages: { page_number: number; error: string }[]; blank_pages: number[] };
 type DateFilter = "all" | "today" | "week" | "month";
@@ -38,7 +38,7 @@ function reviewReasons(note: Note, flags: Set<string>) {
   if (flagged) reasons.push(`${flagged} ${flagged > 1 ? "lines" : "line"} flagged by you`);
   if (gap.length) reasons.push(`${pageList(gap)} not imported`);
   if (source?.blank_pages.includes(source.page_number)) reasons.push("Possibly blank page");
-  else if (!note.blocks.length) reasons.push("No text found");
+  else if (note.blocks.every(block => block.added)) reasons.push("No text found");
   return reasons;
 }
 function stickyColor(subject: string, dark: boolean) { const palette = dark ? STICKY_DARK : STICKY_LIGHT; return palette[hashStr(subject || "?") % palette.length]; }
@@ -67,6 +67,10 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const saves = useRef<Record<string, Promise<void>>>({});
+  const latest = useRef({ notes, drafts });
+  latest.current = { notes, drafts };
+  const created = useRef(new Set<number>()); // added lines the API has confirmed, known before the page re-renders
+  const isNew = (block: Block) => !!block.added && !created.current.has(block.id);
   const [flags, setFlags] = useState(new Set<string>());
   const [flagsStored, setFlagsStored] = useState(true);
   const [view, setViewTransform] = useState({ x: 0, y: 0, scale: 1 });
@@ -123,18 +127,27 @@ export default function Home() {
 
   // Typed text lives in drafts, keyed like "notes/1/title" or "blocks/5/content", until the API confirms it.
   function save(key: string, value: string) {
+    const [kind, id, name] = key.split("/");
+    const owner = kind === "blocks" ? latest.current.notes.find(note => note.blocks.some(block => block.id === Number(id) && isNew(block))) : undefined;
+    if (owner && !value.trim()) return; // an added line that is still empty
     setDrafts(current => ({ ...current, [key]: { value, saving: true } }));
     // One request at a time per field, so a slow older save cannot land after a newer one.
     // ponytail: a save that hits the 15s timeout could still reach the API late; a version check there would close that gap.
-    saves.current[key] = (saves.current[key] ?? Promise.resolve()).then(async () => {
-      const [kind, id, name] = key.split("/");
+    // Lines being added to a note also wait for each other, so each one is placed next to a line the API already has.
+    const queue = owner ? `new/${owner.id}` : key;
+    saves.current[queue] = (saves.current[queue] ?? Promise.resolve()).then(async () => {
+      const lines = latest.current.notes.find(note => note.id === owner?.id)?.blocks ?? [];
+      const index = lines.findIndex(block => block.id === Number(id) && isNew(block)), adding = index >= 0;
+      const path = adding ? `notes/${owner?.id}/blocks/${id}` : `${kind}/${id}`;
+      const change = adding ? { content: value, before: lines.slice(index).find(block => !isNew(block))?.id ?? null } : { [name]: value };
       let error = "";
       try {
-        const response = await fetch(`${API}/${kind}/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [name]: value }), signal: AbortSignal.timeout(15000) });
+        const response = await fetch(`${API}/${path}`, { method: adding ? "PUT" : "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change), signal: AbortSignal.timeout(15000) });
         if (!response.ok) error = (await response.json().catch(() => null))?.error ?? `The local API returned an error (${response.status}).`;
       } catch { error = "The local API did not respond."; }
+      if (!error && adding) created.current.add(Number(id));
       if (!error) setNotes(current => current.map(note => kind === "blocks"
-        ? { ...note, blocks: note.blocks.map(block => block.id === Number(id) ? { ...block, content: value.trim() } : block) } // the API trims it too
+        ? { ...note, blocks: note.blocks.map(block => block.id === Number(id) ? { id: block.id, content: value } : block) }
         : note.id === Number(id) ? { ...note, [name]: value } : note));
       setDrafts(current => {
         if (current[key]?.value !== value) return current; // newer text was typed meanwhile; keep it for its own save
@@ -153,6 +166,20 @@ export default function Home() {
     };
   }
 
+  function addLine(note: Note, index: number) {
+    // The id is chosen here, so a retry cannot add the line twice. It is random and large enough not to meet an existing one.
+    const line = { id: 2 ** 40 + Math.floor(Math.random() * 2 ** 48), content: "", added: true };
+    setNotes(current => current.map(item => item.id === note.id ? { ...item, blocks: [...item.blocks.slice(0, index), line, ...item.blocks.slice(index)] } : item));
+  }
+  function dropNewLines(drop: (block: Block, typed: string) => boolean) {
+    const { notes, drafts } = latest.current;
+    const gone = new Set(notes.flatMap(note => note.blocks).filter(block => isNew(block) && drop(block, drafts[`blocks/${block.id}/content`]?.value ?? "")).map(block => block.id));
+    if (!gone.size) return;
+    setNotes(current => current.map(note => ({ ...note, blocks: note.blocks.filter(block => !gone.has(block.id)) })));
+    setDrafts(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith("blocks/") || !gone.has(Number(key.split("/")[1])))));
+  }
+  const dropEmptyLines = () => dropNewLines((block, typed) => !typed.trim());
+
   function toggleFlag(key: string) {
     const next = new Set(flags);
     if (!next.delete(key)) next.add(key);
@@ -160,8 +187,8 @@ export default function Home() {
     try { localStorage.setItem(FLAGS, JSON.stringify([...next])); setFlagsStored(true); } catch { setFlagsStored(false); }
   }
 
-  function openNote(id: number) { setSelectedId(id); setPanelOpen(false); requestAnimationFrame(() => requestAnimationFrame(() => setPanelOpen(true))); }
-  function closeNote() { (document.activeElement as HTMLElement | null)?.blur(); setPanelOpen(false); setTimeout(() => setSelectedId(null), 320); } // blur first: Escape alone would drop the text being typed
+  function openNote(id: number) { dropEmptyLines(); setSelectedId(id); setPanelOpen(false); requestAnimationFrame(() => requestAnimationFrame(() => setPanelOpen(true))); }
+  function closeNote() { (document.activeElement as HTMLElement | null)?.blur(); dropEmptyLines(); setPanelOpen(false); setTimeout(() => setSelectedId(null), 320); } // blur first: Escape alone would drop the text being typed
 
   // canvas drag/pan (unchanged mechanics)
   function down(event: React.PointerEvent, note: Note) { if ((event.target as HTMLElement).matches("input,textarea,button")) return; drag.current = { note, x: (event.clientX - view.x) / view.scale - note.canvas_x, y: (event.clientY - view.y) / view.scale - note.canvas_y }; (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); }
@@ -316,13 +343,22 @@ export default function Home() {
           <div className="panel-blocks">
             {selected.blocks.length > 0 && <p className="flag-hint">{flagHint}</p>}
             {selected.blocks.map((block, i) => {
-              const key = flagKey(selected, block), flagged = flags.has(key), action = flagged ? "Remove flag" : "Flag as wrong";
-              return <div className={`field${flagged ? " flagged" : ""}`} key={block.id}>
-                <div className="line-head"><label htmlFor={`line-${block.id}`}>Line {i + 1}{flagged && " · flagged by you"}</label><button className="flag" aria-label={`${action}, line ${i + 1}`} onClick={() => toggleFlag(key)}>{action}</button></div>
-                <textarea id={`line-${block.id}`} className="input" {...field(`blocks/${block.id}/content`, block.content)} />
-              </div>;
+              const key = flagKey(selected, block), flagged = flags.has(key), action = flagged ? "Remove flag" : "Flag as wrong", text = `blocks/${block.id}/content`;
+              return <Fragment key={block.id}>
+                <button className="add-line" aria-label={`Add missing line before line ${i + 1}`} onClick={() => addLine(selected, i)}>+ Add missing line</button>
+                <div className={`field${flagged ? " flagged" : ""}`}>
+                  <div className="line-head">
+                    <label htmlFor={`line-${block.id}`}>Line {i + 1}{flagged && " · flagged by you"}{block.added && " · new, not saved yet"}</label>
+                    {!block.added && <button className="flag" aria-label={`${action}, line ${i + 1}`} onClick={() => toggleFlag(key)}>{action}</button>}
+                    {/* preventDefault keeps the cursor in the box, so discarding does not save the line first */}
+                    {block.added && !drafts[text]?.saving && <button className="flag" aria-label={`Discard line ${i + 1}`} onMouseDown={e => e.preventDefault()} onClick={() => dropNewLines(line => line.id === block.id)}>Discard</button>}
+                  </div>
+                  <textarea id={`line-${block.id}`} className="input" autoFocus={block.added} placeholder={block.added ? "Type the missing line. It is saved when you leave this box." : undefined} {...field(text, block.content)} />
+                </div>
+              </Fragment>;
             })}
             {selected.blocks.length === 0 && <p className="text-muted">No text detected on this page.</p>}
+            <button className="add-line" aria-label="Add missing line at the end" onClick={() => addLine(selected, selected.blocks.length)}>+ Add missing line</button>
           </div>
         </div>
       </div>

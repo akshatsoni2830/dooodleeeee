@@ -154,12 +154,41 @@ def update_note(note_id):
 
 @app.patch("/blocks/<int:block_id>")
 def update_block(block_id):
-    content = (request.get_json() or {}).get("content", "").strip()
-    if not content:
+    content = (request.get_json() or {}).get("content", "")
+    if not content.strip():
         return {"error": "Text cannot be empty."}, 400
     with connect() as db:
-        db.execute("UPDATE blocks SET content=? WHERE id=?", (content, block_id))
+        db.execute("UPDATE blocks SET content=? WHERE id=?", (content, block_id))  # kept as typed: indentation can matter
     return {"ok": True}
+
+
+@app.put("/notes/<int:note_id>/blocks/<int:block_id>")
+def put_block(note_id, block_id):
+    """Add a line before another one, or at the end. The caller picks the id, so a retry cannot add the line twice."""
+    payload = request.get_json() or {}
+    content, before = payload.get("content"), payload.get("before")
+    if not isinstance(content, str) or not content.strip():
+        return {"error": "Text cannot be empty."}, 400
+    if not 0 < block_id < 2**53:  # larger numbers are not exact in JavaScript
+        return {"error": "Invalid line id."}, 400
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")  # read the order and change it as one step
+        note = db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
+        if not note:
+            return {"error": "Note not found."}, 404
+        existing = db.execute("SELECT note_id FROM blocks WHERE id=?", (block_id,)).fetchone()
+        if existing and existing["note_id"] != note_id:
+            return {"error": "This line id belongs to another note."}, 409
+        if existing:  # a retry whose first answer was lost: keep its place, take the latest text
+            db.execute("UPDATE blocks SET content=? WHERE id=?", (content, block_id))
+        else:
+            order = [row["id"] for row in db.execute("SELECT id FROM blocks WHERE note_id=? ORDER BY block_order, id", (note_id,))]
+            if before is not None and before not in order:
+                return {"error": "The line next to this one is gone. Reload the page to see the current note."}, 409
+            order.insert(len(order) if before is None else order.index(before), block_id)
+            db.execute("INSERT INTO blocks(id, note_id, content, block_order) VALUES(?,?,?,?)", (block_id, note_id, content, len(order)))
+            db.executemany("UPDATE blocks SET block_order=? WHERE id=?", [(index, line_id) for index, line_id in enumerate(order)])
+    return jsonify(note_row(note))
 
 
 @app.get("/uploads/<path:filename>")
