@@ -84,3 +84,14 @@ A manifest has two columns: `image,text`. Keep writers in the held-out manifest 
 from training. `train.py`'s defaults (low learning rate, few epochs) are gentle since this checkpoint
 is already well fine-tuned - the evaluation report records CER and WER, use that measured result in
 the college report rather than an unverified accuracy claim.
+## Page OCR release pilot
+
+Measured the same 18 English IAM handwritten regions (18 writers, 149 annotated lines) before and after the layout change, on the same stock TrOCR small checkpoint and Windows CUDA runtime. Lower error is better.
+
+| Page pipeline | Character error | Word error | Detected lines matched |
+| --- | ---: | ---: | ---: |
+| Previous detector | 44.77% | 65.27% | 47 / 149 |
+| Conservative full-line detector with Paddle fallback | 36.24% | 60.54% | 68 / 149 |
+| Annotated line crops (diagnostic only) | 8.53% | 42.05% | N/A |
+
+The new path improved 4 pages; the other 14 used the original detector and had unchanged error counts. This small pilot excludes printed headers and does not measure whole mixed-layout pages, tilted scans, notebook photos, or the custom checkpoint. It is not a general accuracy guarantee. See [page benchmark instructions](backend/training/FULL_PAGE_BENCHMARK.md) to reproduce the evaluation with locally acquired and annotated data.
