@@ -20,6 +20,11 @@ npm run dev
 
 Open `http://localhost:3000`. Files and SQLite data remain in `backend/data/` and `backend/uploads/`.
 
+Each upload is kept unchanged in `backend/data/originals/`, which the API never serves; `backend/uploads/`
+holds the processed previews. If some pages of a PDF cannot be read, the good pages are imported and the
+failed page numbers are shown. A page that only looks blank is imported and labelled. Starting the API adds two tables to an existing database and changes no
+existing table. To check imports on synthetic files, run `python backend\test_imports.py`.
+
 The frontend connects to the API on `http://localhost:5000` by default. No environment
 file or public tunnel is needed for a local run. If your existing checkout has
 `frontend/.env.local` with an old URL, remove the `NEXT_PUBLIC_API_URL` setting to
@@ -30,7 +35,7 @@ To deliberately use another API, copy `frontend/.env.example` to
 rebuild it for production). Only use a server you trust with your scan files
 and notes. The local data paths above refer to the machine running the API.
 
-To check that note edits are saved safely, leave the frontend running and run `npm test` in
+To check note edits and upload messages, leave the frontend running and run `npm test` in
 `frontend`. It needs Google Chrome, and it fakes the API in the browser, so your notes are never
 touched. Set `APP_URL` if the frontend is not on `http://localhost:3000`.
 

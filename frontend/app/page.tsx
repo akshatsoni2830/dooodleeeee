@@ -3,7 +3,8 @@ import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 
 const API = (process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:5000").replace(/\/+$/, "");
 type Block = { id: number; content: string };
-type Note = { id: number; title: string; scan_date: string; subject: string; topic: string; image_path: string; canvas_x: number; canvas_y: number; blocks: Block[] };
+type Note = { id: number; title: string; scan_date: string; subject: string; topic: string; image_path: string; canvas_x: number; canvas_y: number; blocks: Block[]; source?: Source | null };
+type Source = { page_number: number; page_count: number; failed_pages: { page_number: number; error: string }[]; blank_pages: number[] };
 type DateFilter = "all" | "today" | "week" | "month";
 type Draft = { value: string; saving?: boolean; error?: string };
 
@@ -12,6 +13,13 @@ const STICKY_DARK = ["oklch(32% 0.045 95)", "oklch(30% 0.05 20)", "oklch(31% 0.0
 
 function hashStr(s: string) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 function truncate(s: string, n: number) { return s.length > n ? s.slice(0, n - 1).trim() + "…" : s; }
+function pageNotice({ failed_pages: failed, blank_pages: blank }: Pick<Source, "failed_pages" | "blank_pages">) {
+  const list = (numbers: number[]) => `${numbers.length > 1 ? "Pages" : "Page"} ${numbers.join(", ")}`;
+  const parts = [];
+  if (failed.length) parts.push(`${list(failed.map(page => page.page_number))} not imported: ${[...new Set(failed.map(page => page.error))].join(" ")}`);
+  if (blank.length) parts.push(`${list(blank)} imported but ${blank.length > 1 ? "look" : "looks"} blank: empty, or damaged in the file.`);
+  return parts.length ? `${parts.join(" ")} The original file is kept.` : "";
+}
 function stickyColor(subject: string, dark: boolean) { const palette = dark ? STICKY_DARK : STICKY_LIGHT; return palette[hashStr(subject || "?") % palette.length]; }
 function rotation(id: number) { return (hashStr(String(id)) % 7) - 3; }
 function dateLabel(dateStr: string) { const d = new Date(dateStr + "T00:00:00"); return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }); }
@@ -67,7 +75,22 @@ export default function Home() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
 
-  async function upload(event: ChangeEvent<HTMLInputElement>) { const scan = event.target.files?.[0]; if (!scan) return; setBusy(true); setMessage("Reading handwriting with your custom model..."); const body = new FormData(); body.append("scan", scan); const response = await fetch(`${API}/notes`, { method: "POST", body }); const data = await response.json(); setBusy(false); if (!response.ok) { setMessage(data.error); return; } const created: Note[] = data; setNotes(current => [...created, ...current]); setMessage(created.length > 1 ? `Converted ${created.length} pages to editable blocks.` : "Converted to editable blocks."); event.target.value = ""; }
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.target, scan = input.files?.[0];
+    if (!scan) return;
+    setBusy(true); setMessage("Reading handwriting with your custom model...");
+    const body = new FormData(); body.append("scan", scan);
+    try {
+      const response = await fetch(`${API}/notes`, { method: "POST", body });
+      const data = await response.json();
+      if (!response.ok) { setMessage(data.error); return; }
+      const created: Note[] = data, source = created[0]?.source, missed = source?.failed_pages.length ?? 0;
+      setNotes(current => [...created, ...current]);
+      const summary = missed ? `Converted ${created.length} of ${created.length + missed} pages.` : created.length > 1 ? `Converted ${created.length} pages to editable blocks.` : "Converted to editable blocks.";
+      setMessage(source ? `${summary} ${pageNotice(source)}` : summary);
+    } catch { setMessage("The upload did not finish. Check that the local API is running, then try again."); }
+    finally { setBusy(false); input.value = ""; } // cleared so the same file can be picked again
+  }
   async function saveNote(note: Note, changes: Partial<Note>) { const response = await fetch(`${API}/notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) }); if (response.ok) setNotes(current => current.map(item => item.id === note.id ? { ...item, ...changes } : item)); }
 
   // Typed text lives in drafts, keyed like "notes/1/title" or "blocks/5/content", until the API confirms it.
@@ -136,6 +159,8 @@ export default function Home() {
   }, [filtered]);
   const hasActiveFilters = !!(search || subjectFilter || topicFilter || dateFilter !== "all");
   const selected = notes.find(n => n.id === selectedId) || null;
+  // An open note mentions every failed page, but blankness only when it is about this page.
+  const notice = selected?.source && pageNotice({ ...selected.source, blank_pages: selected.source.blank_pages.filter(number => number === selected.source?.page_number) });
 
   return <main data-theme={theme}>
     <div className="toolbar-outer">
@@ -170,7 +195,7 @@ export default function Home() {
       </div>}
     </div>
 
-    {message && mode === "grid" && <div style={{ maxWidth: 1400, margin: "0 auto", padding: "10px 24px 0" }} className="text-muted">{message}</div>}
+    {message && <div role="status" style={{ maxWidth: 1400, margin: "0 auto", padding: "10px 24px" }}>{message}</div>}
 
     {mode === "canvas" && <section className="canvas-shell" ref={canvas} onPointerDown={e => { if (e.target === e.currentTarget) pan.current = { x: e.clientX - view.x, y: e.clientY - view.y }; }} onPointerMove={e => { move(e); if (pan.current) setViewTransform(current => ({ ...current, x: e.clientX - pan.current!.x, y: e.clientY - pan.current!.y })); }} onPointerUp={() => { up(); pan.current = null; }}>
       <div className="scene" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
@@ -230,6 +255,7 @@ export default function Home() {
               <div className="field"><label>Topic</label><input className="input" {...field(`notes/${selected.id}/topic`, selected.topic)} /></div>
               <div className="field"><label>Scanned</label><input className="input" type="date" {...field(`notes/${selected.id}/scan_date`, selected.scan_date)} onChange={e => save(`notes/${selected.id}/scan_date`, e.target.value)} /></div>
             </div>
+            {notice && <p style={{ margin: "10px 0 0", fontSize: 13 }}>This is page {selected.source?.page_number} of {selected.source?.page_count}. {notice}</p>}
           </div>
           <button className="btn btn-icon btn-secondary" onClick={closeNote}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></button>
         </div>
