@@ -20,6 +20,16 @@ npm run dev
 
 Open `http://localhost:3000`. Files and SQLite data remain in `backend/data/` and `backend/uploads/`.
 
+The frontend connects to the API on `http://localhost:5000` by default. No environment
+file or public tunnel is needed for a local run. If your existing checkout has
+`frontend/.env.local` with an old URL, remove the `NEXT_PUBLIC_API_URL` setting to
+restore the local default.
+
+To deliberately use another API, copy `frontend/.env.example` to
+`frontend/.env.local`, set `NEXT_PUBLIC_API_URL`, and restart the frontend (or
+rebuild it for production). Only use a server you trust with your scan files
+and notes. The local data paths above refer to the machine running the API.
+
 ## Handwriting model
 
 The API loads `backend/models/trocr-custom/` if present, falling back to the pretrained

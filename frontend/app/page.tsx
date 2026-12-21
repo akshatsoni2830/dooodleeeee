@@ -1,7 +1,7 @@
 "use client";
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API = (process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:5000").replace(/\/+$/, "");
 type Block = { id: number; content: string };
 type Note = { id: number; title: string; scan_date: string; subject: string; topic: string; image_path: string; canvas_x: number; canvas_y: number; blocks: Block[] };
 type DateFilter = "all" | "today" | "week" | "month";
