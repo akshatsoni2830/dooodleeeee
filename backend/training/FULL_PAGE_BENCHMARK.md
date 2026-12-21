@@ -4,6 +4,10 @@ The cropped-line IAM scores in the [README](../../README.md) measure only the
 recognizer. They do not measure missed lines, bad crops, reading order or
 quality on camera scans and PDFs.
 
+To test your own notebook privately on Windows, follow
+[this short guide](PRIVATE_NOTEBOOK_BENCHMARK.md); it checks your files and writes the
+manifest for you.
+
 ## Freeze a page-level test set
 
 Use public data permitted for the benchmark. Keep writers **and documents**

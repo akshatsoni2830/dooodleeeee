@@ -12,6 +12,10 @@ backend/reports/*.png
 tmp/
 tmp_*.log
 
+# Private notebook benchmark: photos, typed text and manifests stay out of Git
+/private-notebook/
+manifest.jsonl
+
 # Machine-specific frontend settings
 /frontend/.env*
 !/frontend/.env.example
