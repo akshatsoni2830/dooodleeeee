@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable, Iterable, Sequence
 import unicodedata
 
@@ -45,7 +45,7 @@ def parse_page(page_id: str, row: dict, base: Path) -> Page:
     if not isinstance(image, str) or not image.strip() or not isinstance(text, str):
         raise ValueError(f"Page {page_id!r}: expected image path and string text")
     image_path = Path(image)
-    if image_path.is_absolute() or image_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+    if (image_path.anchor or PureWindowsPath(image).anchor) or image_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
         raise ValueError(f"Page {page_id!r}: expected a relative .png, .jpg, .jpeg or .webp image")
     return Page(page_id, base / image_path, text)
 

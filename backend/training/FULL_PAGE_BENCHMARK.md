@@ -96,3 +96,14 @@ fixtures check the implementation, not real accuracy. Run both fixture suites:
 ```sh
 python -m unittest backend.test_evaluate_pages backend.test_evaluate_oracle_pages
 ```
+
+## Clean-page layout comparison
+
+Doooodle tries grouped full-width line crops on clean, regular single-column
+pages. Ambiguous layouts, ruled pages, mixed diagrams, and strong column gutters
+keep Paddle's candidate boxes and order. This is a conservative geometry
+heuristic, not a classifier for every kind of handwriting or layout. The
+recognition model and preprocessing are unchanged. To force the historical
+Paddle layout in an otherwise identical run, set `DOOOODLE_OCR_LAYOUT=paddle`
+in the shell that starts the app or benchmark, then restart it. Clear the
+setting to return to automatic layout.

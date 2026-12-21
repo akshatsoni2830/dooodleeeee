@@ -14,6 +14,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageEnhance, ImageOps
 
+try:
+    from .line_layout import clean_single_column_boxes
+except ImportError:  # Supports `python backend/app.py`.
+    from line_layout import clean_single_column_boxes
+
 
 class ModelUnavailable(RuntimeError):
     pass
@@ -58,7 +63,11 @@ def detector():
 
 
 def detect_line_boxes(page: Image.Image) -> list[tuple[int, int, int, int]]:
-    """Return all candidate crop rectangles in the detector's original order."""
+    """Use complete lines on clean pages; keep Paddle's order on other pages."""
+    if os.environ.get("DOOOODLE_OCR_LAYOUT") != "paddle":
+        clean_boxes = clean_single_column_boxes(page)
+        if clean_boxes is not None:
+            return clean_boxes
     found = detector().ocr(np.asarray(page.convert("RGB")), cls=True)[0] or []
     boxes = []
     for item in found:
