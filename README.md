@@ -32,6 +32,9 @@ and notes. The local data paths above refer to the machine running the API.
 
 ## Handwriting model
 
+For detection and recognition together on complete scans, see the
+[full-page OCR benchmark](backend/training/FULL_PAGE_BENCHMARK.md).
+
 The API loads `backend/models/trocr-custom/` if present, falling back to the pretrained
 `microsoft/trocr-small-handwritten` checkpoint otherwise. Both are TrOCR fine-tuned on IAM
 (a standard multi-writer English handwriting benchmark, ~500 writers) so accuracy generalizes
