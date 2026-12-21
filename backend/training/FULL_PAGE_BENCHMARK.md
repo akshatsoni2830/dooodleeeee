@@ -97,13 +97,58 @@ fixtures check the implementation, not real accuracy. Run both fixture suites:
 python -m unittest backend.test_evaluate_pages backend.test_evaluate_oracle_pages
 ```
 
-## Clean-page layout comparison
+## How lines are found
 
-Doooodle tries grouped full-width line crops on clean, regular single-column
-pages. Ambiguous layouts, ruled pages, mixed diagrams, and strong column gutters
-keep Paddle's candidate boxes and order. This is a conservative geometry
-heuristic, not a classifier for every kind of handwriting or layout. The
-recognition model and preprocessing are unchanged. To force the historical
-Paddle layout in an otherwise identical run, set `DOOOODLE_OCR_LAYOUT=paddle`
-in the shell that starts the app or benchmark, then restart it. Clear the
-setting to return to automatic layout.
+Doooodle evens out shadows, removes a small tilt, ignores ruled lines and margins,
+and turns each written row into one full-width crop. It keeps PaddleOCR's boxes and
+order for columns, diagrams, and whenever the new lines would miss text that Paddle
+found. Set `DOOOODLE_OCR_LAYOUT=paddle` in the shell that starts the app or benchmark
+to always use Paddle's boxes.
+
+## Accuracy pass: whole lines and punctuation
+
+Real OCR (TrOCR small, PaddleOCR 2.10, RTX 4060 laptop) on public IAM handwriting,
+with printed headers cropped away. The code was frozen in a commit before the holdout
+was run, once. Lower error is better.
+
+| 30 unseen writers, 264 lines | Before | After |
+| --- | ---: | ---: |
+| Character error | 32.88% | **3.72%** (95% range 2.6 to 5.1) |
+| Word error | 55.45% | **11.38%** (95% range 9.0 to 14.0) |
+| Characters wrong / lost / added | 465 / 2961 / 278 | 212 / 108 / 99 |
+| Lines matched | 135 of 264 | 262 of 264 |
+| Lines missed completely | 40 | 0 |
+| Pages that got worse | | 0 of 30 |
+| Median time per page | 1.4 s | 1.7 s |
+
+- **Cause:** with labeled line crops the old code already reached 8.0%, so most of the
+  error came from lines that were missed or cut up before reading.
+- **Each change alone, on development pages** (34.25% before): whole lines 6.35%,
+  punctuation spacing 32.72%, both 3.71%.
+- **Development set:** the 18 and 12 pages from earlier pilots, so their scores show
+  continuity only: 36.24% to 5.35% and 34.22% to 5.90%. Their labels store quotes as
+  `&quot;`, which counts correct quotes as errors. The development figures above use
+  corrected labels.
+- **Holdout:** one random page from each of 30 test-split writers used in neither earlier
+  set, excluding pages whose text appears in TrOCR's training split. These writers are
+  now used. Pick others for the next holdout:
+
+```text
+m01-079 m01-125 m01-149 m02-048 m02-066 m02-075 m02-090 m02-112 m03-006
+m03-013 m03-062 n01-031 n01-052 n02-082a n02-151 n04-202 p01-174 p02-008
+p02-105 p02-109 p02-115 p02-139 p03-009 p03-012 p03-027 p03-047 p03-121
+p03-135 p03-185 p06-047
+```
+
+### What still limits it
+
+- **HTML and code:** 41% character error on unseen synthetic HTML (53% before). TrOCR
+  cannot read `<`, `>`, `=` or `/` reliably.
+- **Shadowed notebook photos:** two of four unseen synthetic photo pages got worse (7.4%
+  to 10.2%, and 5.6% to 12.5%). No real notebook photos were measured.
+- **Columns** keep the old behavior and still mix up the reading order.
+- **The synthetic pages** use handwriting-style fonts. They show failures, not real accuracy.
+
+Next experiment: the small reader that PaddleOCR already loads scored 5.9% on the
+development HTML lines, against 37% for TrOCR, but 33% against 4.4% on real handwriting.
+Try it only for lines that look like code, measured on real handwritten code.

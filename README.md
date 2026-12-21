@@ -92,7 +92,15 @@ A manifest has two columns: `image,text`. Keep writers in the held-out manifest 
 from training. `train.py`'s defaults (low learning rate, few epochs) are gentle since this checkpoint
 is already well fine-tuned - the evaluation report records CER and WER, use that measured result in
 the college report rather than an unverified accuracy claim.
-## Page OCR release pilot
+## Page OCR accuracy
+
+On 30 handwritten IAM pages by writers never used for development, reading whole lines and
+fixing punctuation spacing cut character error from 32.88% to **3.72%** and word error from
+55.45% to **11.38%**. No page got worse. This covers clean scans of English prose only. HTML,
+columns and shadowed photos remain weak. See the
+[method, limits and next experiment](backend/training/FULL_PAGE_BENCHMARK.md#accuracy-pass-whole-lines-and-punctuation).
+
+## Earlier page OCR pilot
 
 Measured the same 18 English IAM handwritten regions (18 writers, 149 annotated lines) before and after the layout change, on the same stock TrOCR small checkpoint and Windows CUDA runtime. Lower error is better.
 
