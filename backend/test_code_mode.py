@@ -85,13 +85,35 @@ def test_each_reader_uses_the_same_lines_and_only_its_own_recognizer():
     boxes = [(0, 0, 50, 20), (0, 20, 50, 40), (0, 40, 50, 60)]
     engine = types.SimpleNamespace(ocr=MagicMock(side_effect=[[[("x  = 1 ;", 0.11)]], [[("", 0.0)]], [None]]))
     page = Image.new("L", (60, 60), 255)
-    with patch.object(ocr, "detect_line_boxes", return_value=boxes), patch.object(ocr, "straighten", side_effect=lambda image: image), patch.object(ocr, "detector", return_value=engine):
+    with patch.object(ocr, "detect_line_boxes", return_value=boxes), patch.object(ocr, "tilt", return_value=0.0), patch.object(ocr, "straighten", side_effect=lambda image: image), patch.object(ocr, "detector", return_value=engine):
         with patch.object(ocr, "recognize_crops", side_effect=AssertionError("TrOCR must not run")):
             assert ocr.transcribe_code(page) == ["x  = 1 ;", "", ""], "low scores and empty lines are kept, and spacing is untouched"
         assert all(call.kwargs == {"det": False, "cls": False} for call in engine.ocr.call_args_list) and engine.ocr.call_count == 3
         with patch.object(ocr, "recognize_crops", return_value=["prose", "", "more"]) as recognize:
             assert ocr.transcribe(page) == ["prose", "more"]
         assert recognize.call_args.args[1] == boxes and engine.ocr.call_count == 3
+
+
+def test_code_reads_the_untouched_photo_and_handwriting_the_cleaned_page():
+    client, seen = fresh(), {}
+    app.clean_page = lambda image: image.convert("1")
+    app.transcribe, app.transcribe_code = (lambda image: seen.setdefault("text", image.mode) and ["a"]), (lambda image: seen.setdefault("code", image.mode) and ["a"])
+    try:
+        assert send(client).status_code == send(client, mode="code").status_code == 201
+    finally:
+        app.clean_page = sys.modules["ocr"].clean_page
+    assert seen == {"text": "1", "code": "RGB"}
+
+
+def test_code_crops_come_from_the_photo_unless_boosted_is_asked_for():
+    with patch.dict(sys.modules, {"torch": sys.modules.get("torch", types.ModuleType("torch"))}):
+        from backend import ocr
+    photo_, seen = Image.new("L", (60, 40), 100), []
+    engine = types.SimpleNamespace(ocr=lambda crop, **options: seen.append(int(crop[0, 0, 0])) or [[("x", 0.9)]])
+    with patch.object(ocr, "clean_page", side_effect=lambda image: image.point(lambda value: 250)), patch.object(ocr, "tilt", return_value=0.0), patch.object(ocr, "detect_line_boxes", return_value=[(0, 0, 60, 20)]), patch.object(ocr, "detector", return_value=engine):
+        ocr.transcribe_code(photo_)
+        ocr.transcribe_code(photo_, boosted=True)
+    assert seen == [100, 250]
 
 
 load_tests = function_tests(globals())

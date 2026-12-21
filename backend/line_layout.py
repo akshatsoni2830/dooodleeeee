@@ -70,11 +70,11 @@ def _smooth(profile: np.ndarray, sigma: float) -> np.ndarray:
     return np.convolve(np.pad(profile, radius), kernel / kernel.sum(), "valid")
 
 
-def straighten(page: Image.Image) -> Image.Image:
-    """Undo a small, clearly measurable tilt. Return the page unchanged when in doubt."""
+def tilt(page: Image.Image) -> float:
+    """Degrees to turn the page to undo a small, clearly measurable tilt, or 0 when in doubt."""
     gray = np.asarray(page.convert("L"))
     if min(gray.shape) < 100:
-        return page
+        return 0.0
     scale = 700 / max(gray.shape)
     small = cv2.resize(_ink(gray) * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     height, width = small.shape
@@ -87,8 +87,18 @@ def straighten(page: Image.Image) -> Image.Image:
     best = max(np.arange(-6, 6.1, 0.5), key=sharpness)
     best = max(np.arange(best - 0.4, best + 0.41, 0.1), key=sharpness)
     if not 0.4 <= abs(best) < 6 or sharpness(best) <= 1.25 * sharpness(0):
+        return 0.0
+    return float(best)
+
+
+def turn(page: Image.Image, degrees: float) -> Image.Image:
+    if not degrees:
         return page
-    return page.rotate(float(best), Image.BICUBIC, expand=True, fillcolor=int(np.median(gray)) if page.mode == "L" else None)
+    return page.rotate(degrees, Image.BICUBIC, expand=True, fillcolor=int(np.median(np.asarray(page))) if page.mode == "L" else None)
+
+
+def straighten(page: Image.Image) -> Image.Image:
+    return turn(page, tilt(page))
 
 
 def _line_pitch(profile: np.ndarray, letter: float) -> float:

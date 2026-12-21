@@ -98,9 +98,9 @@ def create_note():
                 darkest, lightest = image.convert("L").getextrema()
                 # Kept but labelled: this may be a separator page, or damage that pdfium drew as white without an error.
                 page["blank"] = darkest == lightest
-                image = clean_page(image)
+                photo, image = image, clean_page(image)
                 error, code = "Text recognition failed.", 500
-                lines = transcribe_code(image) if mode == "code" else transcribe(image)
+                lines = transcribe_code(photo) if mode == "code" else transcribe(image)
                 error, code = "The page preview could not be saved.", 500
                 preview = UPLOADS / f"{uuid4().hex}.png"
                 written.add(preview)

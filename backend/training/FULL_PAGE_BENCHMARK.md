@@ -186,3 +186,37 @@ labels and almost no `<` or `>`, so **no real handwritten HTML was measured**. T
 pages use handwriting-style fonts, which are far easier than handwriting. Sideways photos
 fail in both modes. For normal handwriting keep the default reader: on IAM prose Paddle
 scored 33% against 4.4%.
+
+### Reading code from the untouched photo
+
+Code lines are now read from the original photo instead of the contrast-boosted page. Lines are
+still found the same way, and handwriting is unaffected. Whole pages, spaces ignored:
+
+| Set | Before | After | Pages better / worse |
+| --- | ---: | ---: | ---: |
+| Development: 15 real Python photos | 36.5% | 34.1% | 12 / 2 |
+| Held out: 40 real Python photos | 49.4% | **47.2%** (1.5 to 3.1 points less) | 33 / 3 |
+| Held out: 6 synthetic code pages | 4.0% | 4.3% (one character) | 1 / 1 |
+
+On the held-out photos, lost lines went from 159 to 145 of 507 and unread lines from 73 to 61.
+Brackets stayed at 325 of 752 matched, with 31 invented instead of 39. Quotes went from 14 to 19 of 143.
+The same 40 photos were used once before, to compare Code with TrOCR, so they are not completely
+fresh. None of this measures real handwritten HTML.
+
+Adding a margin around each line, to save punctuation at its edges, made reading much worse in
+development (36.5% to 43.9% or more), so it was dropped.
+
+### Compare readers on your own pages
+
+Offline, and only totals are printed: no text and no file names. Put each photo next to a UTF-8 text
+file with the same name, typed from the photo and never from OCR, in a private folder outside any
+Git repository:
+
+```powershell
+python -m backend.training.compare_code "C:\DoooodlePrivate\code"
+python -m backend.training.compare_code "C:\DoooodlePrivate\code" --readers notes code
+```
+
+The first command compares Code before and after this change. It reports character error, exact,
+missed, extra and empty lines, and brackets and quotes matched, missed or invented. A line counts as
+missed when nothing read is similar enough to it.

@@ -15,10 +15,10 @@ import numpy as np
 from PIL import Image, ImageEnhance, ImageOps
 
 try:
-    from .line_layout import covers, ink_line_boxes, straighten
+    from .line_layout import covers, ink_line_boxes, straighten, tilt, turn
     from .punctuation import close_punctuation
 except ImportError:  # Supports `python backend/app.py`.
-    from line_layout import covers, ink_line_boxes, straighten
+    from line_layout import covers, ink_line_boxes, straighten, tilt, turn
     from punctuation import close_punctuation
 
 
@@ -102,15 +102,22 @@ def transcribe(image: Image.Image) -> list[str]:
     return [text for text in recognize_crops(page, detect_line_boxes(page)) if text]
 
 
-def transcribe_code(image: Image.Image) -> list[str]:
+def transcribe_code(photo: Image.Image, *, boosted: bool = False) -> list[str]:
     """Experimental: read each line with the English recognizer that PaddleOCR already loads.
+
+    Takes the page before clean_page. Lines are found on the cleaned page, as for handwriting, but read from
+    the untouched photo, because this recognizer does worse on boosted contrast. boosted=True reads the cleaned
+    page instead, as the first version did, for comparisons.
 
     Text is returned exactly as read, with no spacing or syntax repair. A line that cannot be read stays in
     its place as an empty string, and uncertain lines are kept.
     """
-    page = straighten(clean_page(image))
+    page = clean_page(clean_page(photo))
+    degrees = tilt(page)
+    page = turn(page, degrees)
+    source = page if boosted else turn(ImageOps.exif_transpose(photo).convert("L"), degrees)
     lines = []
     for box in detect_line_boxes(page):
-        read = detector().ocr(np.asarray(page.crop(box).convert("RGB")), det=False, cls=False)[0]
+        read = detector().ocr(np.asarray(source.crop(box).convert("RGB")), det=False, cls=False)[0]
         lines.append(read[0][0] if read else "")
     return lines
