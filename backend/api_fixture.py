@@ -20,7 +20,7 @@ class ModelUnavailable(RuntimeError):
 
 
 # Stand in for ocr.py, which loads the real models. Recognition is not what is tested here.
-sys.modules["ocr"] = types.SimpleNamespace(ModelUnavailable=ModelUnavailable, clean_page=lambda image: image.convert("L"), transcribe=None)
+sys.modules["ocr"] = types.SimpleNamespace(ModelUnavailable=ModelUnavailable, clean_page=lambda image: image.convert("L"), transcribe=None, transcribe_code=None)
 import db  # noqa: E402
 
 TEMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -48,6 +48,7 @@ def fresh(legacy_sql=""):
     db.DATABASE, app.UPLOADS, app.ORIGINALS = folder / "doooodle.db", folder / "uploads", folder / "originals"
     app.UPLOADS.mkdir()
     app.transcribe = lambda image: ["a synthetic line"]
+    app.transcribe_code = lambda image: ["<p>synthetic</p>"]
     if legacy_sql:
         sqlite3.connect(db.DATABASE).executescript(legacy_sql)
     db.init_db()

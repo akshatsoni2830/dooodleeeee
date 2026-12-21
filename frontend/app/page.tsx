@@ -3,7 +3,7 @@ import { ChangeEvent, Fragment, useEffect, useMemo, useRef, useState } from "rea
 
 const API = (process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:5000").replace(/\/+$/, "");
 type Block = { id: number; content: string; added?: boolean }; // added: typed here and not confirmed by the API yet
-type Note = { id: number; title: string; scan_date: string; subject: string; topic: string; image_path: string; canvas_x: number; canvas_y: number; blocks: Block[]; source?: Source | null };
+type Note = { id: number; title: string; scan_date: string; subject: string; topic: string; image_path: string; canvas_x: number; canvas_y: number; blocks: Block[]; source?: Source | null; reader?: string };
 type Source = { page_number: number; page_count: number; failed_pages: { page_number: number; error: string }[]; blank_pages: number[] };
 type DateFilter = "all" | "today" | "week" | "month";
 type Draft = { value: string; saving?: boolean; error?: string };
@@ -35,6 +35,8 @@ function storedFlags() { try { return new Set<string>(JSON.parse(localStorage.ge
 function reviewReasons(note: Note, flags: Set<string>) {
   const reasons = [], { source } = note;
   const flagged = note.blocks.filter(block => flags.has(flagKey(note, block))).length, gap = source ? gapBeside(source) : [];
+  const unread = note.blocks.filter(block => !block.added && !block.content.trim()).length;
+  if (unread) reasons.push(`${unread} ${unread > 1 ? "lines" : "line"} could not be read`);
   if (flagged) reasons.push(`${flagged} ${flagged > 1 ? "lines" : "line"} flagged by you`);
   if (gap.length) reasons.push(`${pageList(gap)} not imported`);
   if (source?.blank_pages.includes(source.page_number)) reasons.push("Possibly blank page");
@@ -64,6 +66,7 @@ export default function Home() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reader, setReader] = useState<"text" | "code">("text");
   const [message, setMessage] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const saves = useRef<Record<string, Promise<void>>>({});
@@ -112,6 +115,7 @@ export default function Home() {
     if (!scan) return;
     setBusy(true); setMessage("Reading handwriting...");
     const body = new FormData(); body.append("scan", scan);
+    if (reader === "code") body.append("mode", "code"); // left out for handwriting, so that request stays as it was
     try {
       const response = await fetch(`${API}/notes`, { method: "POST", body });
       const data = await response.json();
@@ -119,7 +123,11 @@ export default function Home() {
       const created: Note[] = data, source = created[0]?.source, missed = source?.failed_pages.length ?? 0;
       setNotes(current => [...created, ...current]);
       const summary = missed ? `Converted ${created.length} of ${created.length + missed} pages.` : created.length > 1 ? `Converted ${created.length} pages to editable blocks.` : "Converted to editable blocks.";
-      setMessage(source ? `${summary} ${pageNotice(source)}` : summary);
+      const unread = created.flatMap(note => note.blocks).filter(block => !block.content.trim()).length;
+      const caution = reader === "text" ? "" : created[0]?.reader !== "code" ? "This API has no Code reading, so the page was read as normal handwriting."
+        : `Read with experimental Code OCR: check every line against the scan.${unread ? ` ${unread} ${unread > 1 ? "lines" : "line"} could not be read and ${unread > 1 ? "were" : "was"} left empty.` : ""}`;
+      setMessage([summary, caution, source ? pageNotice(source) : ""].filter(Boolean).join(" "));
+      setReader("text"); // Code is chosen for one import at a time
     } catch { setMessage("The upload did not finish. Check that the local API is running, then try again."); }
     finally { setBusy(false); input.value = ""; } // cleared so the same file can be picked again
   }
@@ -255,7 +263,11 @@ export default function Home() {
             ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg>
             : <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>}
         </button>
-        <label className="btn btn-primary">{busy ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round" style={{ animation: "dspin .8s linear infinite" }}><path d="M21 12a9 9 0 1 1-9-9" /></svg> : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.97" /><path d="M12 12v9" /><path d="m16 16-4-4-4 4" /></svg>}{busy ? "Processing…" : "Upload scan"}<input type="file" accept="image/*,application/pdf" capture="environment" onChange={upload} disabled={busy} style={{ display: "none" }} /></label>
+        <div className="import"><select className="input reader" aria-label="What is on the page" title="Code is experimental. It misreads normal handwriting far more often." value={reader} onChange={e => setReader(e.target.value as "text" | "code")} disabled={busy}>
+          <option value="text">Handwriting</option>
+          <option value="code">Code (experimental)</option>
+        </select>
+        <label className="btn btn-primary">{busy ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round" style={{ animation: "dspin .8s linear infinite" }}><path d="M21 12a9 9 0 1 1-9-9" /></svg> : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.97" /><path d="M12 12v9" /><path d="m16 16-4-4-4 4" /></svg>}{busy ? "Processing…" : "Upload scan"}<input type="file" accept="image/*,application/pdf" capture="environment" onChange={upload} disabled={busy} style={{ display: "none" }} /></label></div>
       </div>
       {mode !== "canvas" && topics.length > 0 && <div className="topics-row">
         <span className="text-muted" style={{ fontSize: 11, marginRight: 2 }}>Topic:</span>

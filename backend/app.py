@@ -13,10 +13,10 @@ from PIL import Image
 
 try:
     from .db import connect, init_db
-    from .ocr import ModelUnavailable, clean_page, transcribe
+    from .ocr import ModelUnavailable, clean_page, transcribe, transcribe_code
 except ImportError:  # Supports `python backend/app.py` as well as module imports.
     from db import connect, init_db
-    from ocr import ModelUnavailable, clean_page, transcribe
+    from ocr import ModelUnavailable, clean_page, transcribe, transcribe_code
 
 ROOT = Path(__file__).parent
 UPLOADS = ROOT / "uploads"
@@ -68,6 +68,9 @@ def create_note():
     upload = request.files.get("scan")
     if not upload or not upload.filename:
         return {"error": "Attach a scan image or PDF."}, 400
+    mode = request.form.get("mode") or "text"
+    if mode not in ("text", "code"):
+        return {"error": "Nothing was imported. This reading mode is not supported.", "failed_pages": []}, 400
     title = request.form.get("title")
     scan_date = request.form.get("scan_date") or date.today().isoformat()
     subject, topic = request.form.get("subject", ""), request.form.get("topic", "")
@@ -97,7 +100,7 @@ def create_note():
                 page["blank"] = darkest == lightest
                 image = clean_page(image)
                 error, code = "Text recognition failed.", 500
-                lines = transcribe(image)
+                lines = transcribe_code(image) if mode == "code" else transcribe(image)
                 error, code = "The page preview could not be saved.", 500
                 preview = UPLOADS / f"{uuid4().hex}.png"
                 written.add(preview)
@@ -122,7 +125,7 @@ def create_note():
                 note_id = None
                 if not page["error"]:
                     lines = page["lines"]
-                    page_title = title or (lines[0][:60] if lines else "Untitled note")
+                    page_title = title or next((line[:60] for line in lines if line), "Untitled note")
                     offset = (page["page_number"] - 1) * 40  # stagger multi-page PDFs so pages don't stack exactly on top of each other
                     note_id = db.execute("INSERT INTO notes(title, scan_date, subject, topic, image_path, canvas_x, canvas_y) VALUES(?,?,?,?,?,?,?)", (page_title, scan_date, subject, topic, page["preview"].name, 80 + offset, 80 + offset)).lastrowid
                     db.executemany("INSERT INTO blocks(note_id, content, block_order) VALUES(?,?,?)", [(note_id, line, index) for index, line in enumerate(lines)])
@@ -136,7 +139,8 @@ def create_note():
             path.unlink(missing_ok=True)
     with connect() as db:
         rows = [db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone() for note_id in created_ids]
-    return jsonify([note_row(row) for row in rows]), 201
+    reader = {"reader": "code"} if mode == "code" else {}  # lets the page tell that Code was really used
+    return jsonify([{**note_row(row), **reader} for row in rows]), 201
 
 
 @app.patch("/notes/<int:note_id>")

@@ -100,3 +100,17 @@ def recognize_crops(
 def transcribe(image: Image.Image) -> list[str]:
     page = straighten(clean_page(image))
     return [text for text in recognize_crops(page, detect_line_boxes(page)) if text]
+
+
+def transcribe_code(image: Image.Image) -> list[str]:
+    """Experimental: read each line with the English recognizer that PaddleOCR already loads.
+
+    Text is returned exactly as read, with no spacing or syntax repair. A line that cannot be read stays in
+    its place as an empty string, and uncertain lines are kept.
+    """
+    page = straighten(clean_page(image))
+    lines = []
+    for box in detect_line_boxes(page):
+        read = detector().ocr(np.asarray(page.crop(box).convert("RGB")), det=False, cls=False)[0]
+        lines.append(read[0][0] if read else "")
+    return lines

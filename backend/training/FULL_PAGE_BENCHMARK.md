@@ -149,6 +149,40 @@ p03-135 p03-185 p06-047
 - **Columns** keep the old behavior and still mix up the reading order.
 - **The synthetic pages** use handwriting-style fonts. They show failures, not real accuracy.
 
-Next experiment: the small reader that PaddleOCR already loads scored 5.9% on the
+The next experiment was the [Code reader](#code-ocr-experiment). It came from this
+result: the small reader that PaddleOCR already loads scored 5.9% on the
 development HTML lines, against 37% for TrOCR, but 33% against 4.4% on real handwriting.
-Try it only for lines that look like code, measured on real handwritten code.
+
+
+## Code OCR experiment
+
+Can the English reader that PaddleOCR already loads (en_PP-OCRv4) read code better than
+TrOCR? Both read the same line crops. The sets and the rule for adding the mode were fixed
+before any scores were seen: on real photos, at least 20% less character error than TrOCR,
+a 95% range that excludes zero, and more code symbols found. Spaces are not counted, because
+line crops lose indentation.
+
+| Held-out set | Crops | TrOCR error | Paddle error | Symbols found |
+| --- | --- | ---: | ---: | ---: |
+| Real handwritten Python, 40 photos, 507 lines | given | 48.8% | **34.0%** | 34% to 43% |
+| Same photos | whole page | 106.5% | **49.4%** | 24% to 32% |
+| Synthetic HTML, 12 pages, 72 lines | whole page | 41.8% | **3.9%** | 22% to 97% |
+| Synthetic prose and HTML mixed, 4 pages | whole page | 14.3% | **3.0%** | 30% to 93% |
+
+- **Real photos:** the rule was met (difference 2 to 37 points), but a typical page gains
+  little: the median goes from 34.8% to 31.1% on given crops. Paddle was worse on 16 of 40
+  pages. Much of the average comes from TrOCR adding text that is not there. Only 31 of 507
+  lines were exactly right (TrOCR 17), and bracket counts matched on 5 of 40 pages (TrOCR 1).
+- **Symbols on real photos,** TrOCR to Paddle: `=` 2 to 109 of 159, `<` and `>` 0 to 7 of 14,
+  `[ ]` 0 to 36 of 54, but quotes fell from 73 to 22 of 143.
+- **Unread lines:** Paddle returned nothing for 73 of 528 whole-page lines. They are kept as
+  empty lines, not dropped.
+- **Cloud services** did far better on the same 40 photos: the dataset lists results that
+  score 13.3% (Azure), 18.0% (AWS) and 27.1% (Google).
+
+Real photos are from [codeocr](https://github.com/mdoumbouya/codeocr) (MIT license): 40 random
+pages of 55, with 15 used to check the scripts. It is Python by students, with no writer
+labels and almost no `<` or `>`, so **no real handwritten HTML was measured**. The synthetic
+pages use handwriting-style fonts, which are far easier than handwriting. Sideways photos
+fail in both modes. For normal handwriting keep the default reader: on IAM prose Paddle
+scored 33% against 4.4%.

@@ -100,6 +100,13 @@ fixing punctuation spacing cut character error from 32.88% to **3.72%** and word
 columns and shadowed photos remain weak. See the
 [method, limits and next experiment](backend/training/FULL_PAGE_BENCHMARK.md#accuracy-pass-whole-lines-and-punctuation).
 
+### Code (experimental)
+
+Next to **Upload scan**, choose **Code (experimental)** for a page of code. It applies to one import and is
+never chosen for you. Text is kept exactly as read, and a line that cannot be read stays empty in its place.
+Check every line: on real handwritten code about a third of the characters were still wrong. See the
+[evidence and limits](backend/training/FULL_PAGE_BENCHMARK.md#code-ocr-experiment).
+
 ## Earlier page OCR pilot
 
 Measured the same 18 English IAM handwritten regions (18 writers, 149 annotated lines) before and after the layout change, on the same stock TrOCR small checkpoint and Windows CUDA runtime. Lower error is better.
