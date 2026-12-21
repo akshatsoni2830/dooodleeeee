@@ -5,6 +5,7 @@ const API = (process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:5000")
 type Block = { id: number; content: string };
 type Note = { id: number; title: string; scan_date: string; subject: string; topic: string; image_path: string; canvas_x: number; canvas_y: number; blocks: Block[] };
 type DateFilter = "all" | "today" | "week" | "month";
+type Draft = { value: string; saving?: boolean; error?: string };
 
 const STICKY_LIGHT = ["oklch(93% 0.05 95)", "oklch(91% 0.045 20)", "oklch(92% 0.045 155)", "oklch(91% 0.035 240)", "oklch(92% 0.05 55)", "oklch(91% 0.04 300)"];
 const STICKY_DARK = ["oklch(32% 0.045 95)", "oklch(30% 0.05 20)", "oklch(31% 0.05 155)", "oklch(30% 0.045 240)", "oklch(31% 0.055 55)", "oklch(30% 0.045 300)"];
@@ -35,6 +36,8 @@ export default function Home() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const saves = useRef<Record<string, Promise<void>>>({});
   const [view, setViewTransform] = useState({ x: 0, y: 0, scale: 1 });
   const drag = useRef<{ note: Note; x: number; y: number } | null>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
@@ -55,13 +58,52 @@ export default function Home() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId]);
+  const failed = Object.entries(drafts).filter(([, draft]) => draft.error);
+  const unsaved = Object.keys(drafts).length > 0;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   async function upload(event: ChangeEvent<HTMLInputElement>) { const scan = event.target.files?.[0]; if (!scan) return; setBusy(true); setMessage("Reading handwriting with your custom model..."); const body = new FormData(); body.append("scan", scan); const response = await fetch(`${API}/notes`, { method: "POST", body }); const data = await response.json(); setBusy(false); if (!response.ok) { setMessage(data.error); return; } const created: Note[] = data; setNotes(current => [...created, ...current]); setMessage(created.length > 1 ? `Converted ${created.length} pages to editable blocks.` : "Converted to editable blocks."); event.target.value = ""; }
   async function saveNote(note: Note, changes: Partial<Note>) { const response = await fetch(`${API}/notes/${note.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) }); if (response.ok) setNotes(current => current.map(item => item.id === note.id ? { ...item, ...changes } : item)); }
-  async function saveBlock(block: Block, content: string) { await fetch(`${API}/blocks/${block.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }); }
+
+  // Typed text lives in drafts, keyed like "notes/1/title" or "blocks/5/content", until the API confirms it.
+  function save(key: string, value: string) {
+    setDrafts(current => ({ ...current, [key]: { value, saving: true } }));
+    // One request at a time per field, so a slow older save cannot land after a newer one.
+    // ponytail: a save that hits the 15s timeout could still reach the API late; a version check there would close that gap.
+    saves.current[key] = (saves.current[key] ?? Promise.resolve()).then(async () => {
+      const [kind, id, name] = key.split("/");
+      let error = "";
+      try {
+        const response = await fetch(`${API}/${kind}/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [name]: value }), signal: AbortSignal.timeout(15000) });
+        if (!response.ok) error = (await response.json().catch(() => null))?.error ?? `The local API returned an error (${response.status}).`;
+      } catch { error = "The local API did not respond."; }
+      if (!error) setNotes(current => current.map(note => kind === "blocks"
+        ? { ...note, blocks: note.blocks.map(block => block.id === Number(id) ? { ...block, content: value.trim() } : block) } // the API trims it too
+        : note.id === Number(id) ? { ...note, [name]: value } : note));
+      setDrafts(current => {
+        if (current[key]?.value !== value) return current; // newer text was typed meanwhile; keep it for its own save
+        const { [key]: done, ...rest } = current;
+        return error ? { ...rest, [key]: { value, error } } : rest;
+      });
+    });
+  }
+  function field(key: string, saved: string) {
+    const draft = drafts[key];
+    return {
+      value: draft?.value ?? saved,
+      "aria-invalid": draft?.error ? true : undefined,
+      onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { const { value } = e.target; setDrafts(current => ({ ...current, [key]: { value } })); },
+      onBlur: () => { if (draft && !draft.saving) save(key, draft.value); }, // no draft means nothing was typed, so nothing is sent
+    };
+  }
 
   function openNote(id: number) { setSelectedId(id); setPanelOpen(false); requestAnimationFrame(() => requestAnimationFrame(() => setPanelOpen(true))); }
-  function closeNote() { setPanelOpen(false); setTimeout(() => setSelectedId(null), 320); }
+  function closeNote() { (document.activeElement as HTMLElement | null)?.blur(); setPanelOpen(false); setTimeout(() => setSelectedId(null), 320); } // blur first: Escape alone would drop the text being typed
 
   // canvas drag/pan (unchanged mechanics)
   function down(event: React.PointerEvent, note: Note) { if ((event.target as HTMLElement).matches("input,textarea,button")) return; drag.current = { note, x: (event.clientX - view.x) / view.scale - note.canvas_x, y: (event.clientY - view.y) / view.scale - note.canvas_y }; (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); }
@@ -134,9 +176,9 @@ export default function Home() {
       <div className="scene" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
         {notes.map(note => <article className="note-card" key={note.id} style={{ left: note.canvas_x, top: note.canvas_y }} onPointerDown={e => down(e, note)}>
           <small>{note.scan_date} / {note.subject || "Unsorted"}{note.topic && ` / ${note.topic}`}</small>
-          <input className="title-input" value={note.title} onChange={e => setNotes(current => current.map(item => item.id === note.id ? { ...item, title: e.target.value } : item))} onBlur={e => void saveNote(note, { title: e.target.value })} />
+          <input className="title-input" {...field(`notes/${note.id}/title`, note.title)} />
           <img src={`${API}/uploads/${note.image_path}`} alt="Original handwritten scan" />
-          {note.blocks.map(block => <textarea key={block.id} defaultValue={block.content} onBlur={e => void saveBlock(block, e.target.value)} />)}
+          {note.blocks.map(block => <textarea key={block.id} {...field(`blocks/${block.id}/content`, block.content)} />)}
         </article>)}
       </div>
     </section>}
@@ -182,11 +224,11 @@ export default function Home() {
       <div className="panel" style={{ transform: panelOpen ? "translateX(0) scale(1)" : "translateX(60px) scale(.94)", opacity: panelOpen ? 1 : 0 }} onClick={e => e.stopPropagation()}>
         <div className="panel-head">
           <div style={{ flex: 1, minWidth: 0 }}>
-            <input className="input" value={selected.title} onChange={e => setNotes(current => current.map(item => item.id === selected.id ? { ...item, title: e.target.value } : item))} onBlur={e => void saveNote(selected, { title: e.target.value })} />
+            <input className="input" {...field(`notes/${selected.id}/title`, selected.title)} />
             <div className="panel-meta">
-              <div className="field"><label>Subject</label><input className="input" value={selected.subject} onChange={e => setNotes(current => current.map(item => item.id === selected.id ? { ...item, subject: e.target.value } : item))} onBlur={e => void saveNote(selected, { subject: e.target.value })} /></div>
-              <div className="field"><label>Topic</label><input className="input" value={selected.topic} onChange={e => setNotes(current => current.map(item => item.id === selected.id ? { ...item, topic: e.target.value } : item))} onBlur={e => void saveNote(selected, { topic: e.target.value })} /></div>
-              <div className="field"><label>Scanned</label><input className="input" type="date" value={selected.scan_date} onChange={e => { const value = e.target.value; setNotes(current => current.map(item => item.id === selected.id ? { ...item, scan_date: value } : item)); void saveNote(selected, { scan_date: value }); }} /></div>
+              <div className="field"><label>Subject</label><input className="input" {...field(`notes/${selected.id}/subject`, selected.subject)} /></div>
+              <div className="field"><label>Topic</label><input className="input" {...field(`notes/${selected.id}/topic`, selected.topic)} /></div>
+              <div className="field"><label>Scanned</label><input className="input" type="date" {...field(`notes/${selected.id}/scan_date`, selected.scan_date)} onChange={e => save(`notes/${selected.id}/scan_date`, e.target.value)} /></div>
             </div>
           </div>
           <button className="btn btn-icon btn-secondary" onClick={closeNote}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></button>
@@ -194,11 +236,15 @@ export default function Home() {
         <div className="panel-body">
           <div className="panel-scan"><div className="panel-scan-frame"><img src={`${API}/uploads/${selected.image_path}`} alt="Original handwritten scan" /></div></div>
           <div className="panel-blocks">
-            {selected.blocks.map((block, i) => <div className="field" key={block.id}><label>Line {i + 1}</label><textarea className="input" defaultValue={block.content} onBlur={e => void saveBlock(block, e.target.value)} /></div>)}
+            {selected.blocks.map((block, i) => <div className="field" key={block.id}><label>Line {i + 1}</label><textarea className="input" {...field(`blocks/${block.id}/content`, block.content)} /></div>)}
             {selected.blocks.length === 0 && <p className="text-muted">No text detected on this page.</p>}
           </div>
         </div>
       </div>
     </>}
+
+    {failed.length > 0
+      ? <div className="save-status" role="alert"><span>{failed.length === 1 ? "1 edit" : `${failed.length} edits`} not saved. {failed[0][1].error} Your text is still here.</span><button className="btn" onClick={() => failed.forEach(([key, draft]) => save(key, draft.value))}>Retry</button></div>
+      : Object.values(drafts).some(draft => draft.saving) && <div className="save-status" role="status">Saving…</div>}
   </main>;
 }

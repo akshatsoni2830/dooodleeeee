@@ -30,6 +30,10 @@ To deliberately use another API, copy `frontend/.env.example` to
 rebuild it for production). Only use a server you trust with your scan files
 and notes. The local data paths above refer to the machine running the API.
 
+To check that note edits are saved safely, leave the frontend running and run `npm test` in
+`frontend`. It needs Google Chrome, and it fakes the API in the browser, so your notes are never
+touched. Set `APP_URL` if the frontend is not on `http://localhost:3000`.
+
 ## Handwriting model
 
 The API loads `backend/models/trocr-custom/` if present, falling back to the pretrained

@@ -132,6 +132,13 @@ textarea.input { border-radius: var(--radius-md); resize: vertical; }
 .panel-blocks { flex: 1 1 54%; padding: 20px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
 .panel-blocks textarea { min-height: 64px; font-size: 14px; line-height: 1.5; }
 
+/* unsaved edits */
+[aria-invalid="true"] { outline: 2px solid #d9483b; outline-offset: 2px; }
+.save-status { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 18px; border-radius: var(--radius-md); background: var(--color-text); color: var(--color-bg); box-shadow: var(--shadow-lg); font-size: 14px; }
+.save-status .btn { color: inherit; border-color: currentColor; flex: none; }
+.save-status[role="status"] { animation: save-status-delay .6s; } /* only slow saves get to show it */
+@keyframes save-status-delay { from, 99% { visibility: hidden; } }
+
 /* canvas view (unchanged mechanics, re-themed) */
 .canvas-shell { position: relative; overflow: hidden; min-height: calc(100vh - 130px); background-color: var(--color-bg); background-image: radial-gradient(color-mix(in srgb, var(--color-text) 12%, transparent) 1px, transparent 1px); background-size: 24px 24px; touch-action: none; }
 .scene { position: absolute; inset: 0; transform-origin: 0 0; }
