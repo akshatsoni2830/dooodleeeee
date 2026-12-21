@@ -121,16 +121,29 @@ textarea.input { border-radius: var(--radius-md); resize: vertical; }
 
 /* detail panel */
 .backdrop { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--color-neutral-900) 55%, transparent); transition: opacity .28s ease; }
-.panel { position: fixed; top: 0; right: 0; height: 100vh; width: min(760px, 94vw); z-index: 51; background: var(--color-surface); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; border-top-left-radius: var(--radius-lg); border-bottom-left-radius: var(--radius-lg); overflow: hidden; transition: transform .32s cubic-bezier(.2,.9,.3,1), opacity .28s ease; }
+.panel { position: fixed; top: 0; right: 0; height: 100vh; width: min(1180px, 96vw); z-index: 51; background: var(--color-surface); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; border-top-left-radius: var(--radius-lg); border-bottom-left-radius: var(--radius-lg); overflow: hidden; transition: transform .32s cubic-bezier(.2,.9,.3,1), opacity .28s ease; }
 .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 22px 14px; border-bottom: 1px solid var(--color-divider); flex: none; }
 .panel-head input.input { font-family: var(--font-heading); font-size: 26px; background: transparent; border: none; padding: 2px 0; margin-bottom: 8px; border-radius: 0; }
 .panel-meta { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; max-width: 520px; }
 .panel-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .panel-scan { flex: 1 1 46%; padding: 20px; border-right: 1px solid var(--color-divider); overflow: auto; }
-.panel-scan-frame { border-radius: var(--radius-md); overflow: hidden; background: var(--color-neutral-100); box-shadow: var(--shadow-sm); }
+.panel-scan-frame { display: block; border-radius: var(--radius-md); overflow: hidden; background: var(--color-neutral-100); box-shadow: var(--shadow-sm); }
 .panel-scan-frame img { width: 100%; }
 .panel-blocks { flex: 1 1 54%; padding: 20px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
 .panel-blocks textarea { min-height: 64px; font-size: 14px; line-height: 1.5; }
+
+/* review: known problems and the user's own flags */
+.review-count { margin-left: 6px; padding: 0 7px; border-radius: 999px; font-weight: 700; background: color-mix(in srgb, currentColor 14%, transparent); }
+.review-count.some { background: var(--color-text); color: var(--color-bg); }
+.review-intro { margin: 0 0 14px; max-width: 760px; line-height: 1.5; }
+.review-reason { background: var(--color-text); color: var(--color-bg); font-weight: 600; }
+.review-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 22px; border-bottom: 1px solid var(--color-divider); font-weight: 600; flex: none; }
+.flag-hint { margin: 0; font-size: 13px; }
+.line-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.flag { min-height: 24px; padding: 2px 10px; margin-bottom: 5px; border: 1px solid color-mix(in srgb, var(--color-text) 45%, transparent); border-radius: 999px; background: transparent; color: var(--color-text); font: inherit; font-size: 12px; cursor: pointer; }
+.flagged label { color: var(--color-text); font-weight: 700; }
+.flagged .flag { background: var(--color-text); color: var(--color-bg); }
+.flagged textarea { border: 2px dashed var(--color-text); }
 
 /* unsaved edits */
 [aria-invalid="true"] { outline: 2px solid #d9483b; outline-offset: 2px; }
@@ -154,5 +167,5 @@ textarea.input { border-radius: var(--radius-md); resize: vertical; }
   .grid-body { padding: 20px 14px 60px; }
   .panel { width: 100vw; border-radius: 0; }
   .panel-body { flex-direction: column; }
-  .panel-scan { border-right: none; border-bottom: 1px solid var(--color-divider); }
+  .panel-scan { flex: 0 0 42%; border-right: none; border-bottom: 1px solid var(--color-divider); }
 }

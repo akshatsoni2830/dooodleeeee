@@ -35,6 +35,10 @@ To deliberately use another API, copy `frontend/.env.example` to
 rebuild it for production). Only use a server you trust with your scan files
 and notes. The local data paths above refer to the machine running the API.
 
+**Needs review** lists pages that look blank, have no text or sit next to a PDF page that failed, plus
+lines you flag as wrong. It does not judge whether other text is correct. Flags are kept only in the
+browser, per app and API address, and never reach the API or the database.
+
 To check note edits and upload messages, leave the frontend running and run `npm test` in
 `frontend`. It needs Google Chrome, and it fakes the API in the browser, so your notes are never
 touched. Set `APP_URL` if the frontend is not on `http://localhost:3000`.

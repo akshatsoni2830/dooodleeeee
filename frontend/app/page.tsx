@@ -13,12 +13,33 @@ const STICKY_DARK = ["oklch(32% 0.045 95)", "oklch(30% 0.05 20)", "oklch(31% 0.0
 
 function hashStr(s: string) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 function truncate(s: string, n: number) { return s.length > n ? s.slice(0, n - 1).trim() + "…" : s; }
+function pageList(numbers: number[]) { return `${numbers.length > 1 ? "Pages" : "Page"} ${numbers.join(", ")}`; }
 function pageNotice({ failed_pages: failed, blank_pages: blank }: Pick<Source, "failed_pages" | "blank_pages">) {
-  const list = (numbers: number[]) => `${numbers.length > 1 ? "Pages" : "Page"} ${numbers.join(", ")}`;
   const parts = [];
-  if (failed.length) parts.push(`${list(failed.map(page => page.page_number))} not imported: ${[...new Set(failed.map(page => page.error))].join(" ")}`);
-  if (blank.length) parts.push(`${list(blank)} imported but ${blank.length > 1 ? "look" : "looks"} blank: empty, or damaged in the file.`);
+  if (failed.length) parts.push(`${pageList(failed.map(page => page.page_number))} not imported: ${[...new Set(failed.map(page => page.error))].join(" ")}`);
+  if (blank.length) parts.push(`${pageList(blank)} imported but ${blank.length > 1 ? "look" : "looks"} blank: empty, or damaged in the file.`);
   return parts.length ? `${parts.join(" ")} The original file is kept.` : "";
+}
+// A failed page has no note, so it is listed once: on the page before the gap, or the first page if the file starts with one.
+function gapBeside({ page_number, failed_pages }: Source) {
+  const failed = new Set(failed_pages.map(page => page.page_number)), before = [], after = [];
+  for (let page = page_number - 1; failed.has(page); page--) before.unshift(page);
+  for (let page = page_number + 1; failed.has(page); page++) after.push(page);
+  return before.length === page_number - 1 ? [...before, ...after] : after;
+}
+// Flags are kept in this browser only, per API address. The scan's file name is unique, so a flag cannot move to another note.
+const FLAGS = `doooodle:review-flags:${API}`;
+function flagKey(note: Note, block: Block) { return `${note.image_path}/${block.id}`; }
+function storedFlags() { try { return new Set<string>(JSON.parse(localStorage.getItem(FLAGS) ?? "[]")); } catch { return new Set<string>(); } }
+// Facts and the user's own flags only. Nothing here guesses whether the text is right.
+function reviewReasons(note: Note, flags: Set<string>) {
+  const reasons = [], { source } = note;
+  const flagged = note.blocks.filter(block => flags.has(flagKey(note, block))).length, gap = source ? gapBeside(source) : [];
+  if (flagged) reasons.push(`${flagged} ${flagged > 1 ? "lines" : "line"} flagged by you`);
+  if (gap.length) reasons.push(`${pageList(gap)} not imported`);
+  if (source?.blank_pages.includes(source.page_number)) reasons.push("Possibly blank page");
+  else if (!note.blocks.length) reasons.push("No text found");
+  return reasons;
 }
 function stickyColor(subject: string, dark: boolean) { const palette = dark ? STICKY_DARK : STICKY_LIGHT; return palette[hashStr(subject || "?") % palette.length]; }
 function rotation(id: number) { return (hashStr(String(id)) % 7) - 3; }
@@ -35,7 +56,7 @@ function groupLabel(dateStr: string) {
 export default function Home() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [mode, setMode] = useState<"grid" | "canvas">("grid");
+  const [mode, setMode] = useState<"grid" | "review" | "canvas">("grid");
   const [search, setSearch] = useState("");
   const [subjectFilter, setSubjectFilter] = useState("");
   const [topicFilter, setTopicFilter] = useState("");
@@ -46,6 +67,8 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const saves = useRef<Record<string, Promise<void>>>({});
+  const [flags, setFlags] = useState(new Set<string>());
+  const [flagsStored, setFlagsStored] = useState(true);
   const [view, setViewTransform] = useState({ x: 0, y: 0, scale: 1 });
   const drag = useRef<{ note: Note; x: number; y: number } | null>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
@@ -54,6 +77,11 @@ export default function Home() {
   const load = () => fetch(`${API}/notes`).then(r => r.json()).then(setNotes).catch(() => setMessage("Start the local API to load notes."));
   useEffect(() => { void load(); }, []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useEffect(() => {
+    const sync = () => setFlags(storedFlags()); // "storage" fires when another tab changes the flags
+    sync(); window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
   useEffect(() => {
     const node = canvas.current;
     if (!node) return;
@@ -125,6 +153,13 @@ export default function Home() {
     };
   }
 
+  function toggleFlag(key: string) {
+    const next = new Set(flags);
+    if (!next.delete(key)) next.add(key);
+    setFlags(next);
+    try { localStorage.setItem(FLAGS, JSON.stringify([...next])); setFlagsStored(true); } catch { setFlagsStored(false); }
+  }
+
   function openNote(id: number) { setSelectedId(id); setPanelOpen(false); requestAnimationFrame(() => requestAnimationFrame(() => setPanelOpen(true))); }
   function closeNote() { (document.activeElement as HTMLElement | null)?.blur(); setPanelOpen(false); setTimeout(() => setSelectedId(null), 320); } // blur first: Escape alone would drop the text being typed
 
@@ -136,6 +171,7 @@ export default function Home() {
   const dark = theme === "dark";
   const subjects = useMemo(() => [...new Set(notes.map(n => n.subject).filter(Boolean))].sort(), [notes]);
   const topics = useMemo(() => [...new Set(notes.filter(n => !subjectFilter || n.subject === subjectFilter).map(n => n.topic).filter(Boolean))].sort(), [notes, subjectFilter]);
+  const needsReview = useMemo(() => notes.filter(note => reviewReasons(note, flags).length), [notes, flags]);
   const filtered = useMemo(() => {
     const today = new Date(); const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     const matchesDate = (dateStr: string) => {
@@ -145,20 +181,25 @@ export default function Home() {
       if (dateFilter === "week") return diff >= 0 && diff <= 7;
       return diff >= 0 && diff <= 30;
     };
-    return notes.filter(n => {
+    return (mode === "review" ? needsReview : notes).filter(n => {
       const searchOk = !search || (n.title + " " + n.blocks.map(b => b.content).join(" ")).toLowerCase().includes(search.toLowerCase());
       const subjOk = !subjectFilter || n.subject === subjectFilter;
       const topicOk = !topicFilter || n.topic === topicFilter;
       return searchOk && subjOk && topicOk && matchesDate(n.scan_date);
     });
-  }, [notes, search, subjectFilter, topicFilter, dateFilter]);
+  }, [notes, needsReview, mode, search, subjectFilter, topicFilter, dateFilter]);
   const grouped = useMemo(() => {
     const byDate = new Map<string, Note[]>();
     [...filtered].sort((a, b) => b.scan_date.localeCompare(a.scan_date)).forEach(n => { if (!byDate.has(n.scan_date)) byDate.set(n.scan_date, []); byDate.get(n.scan_date)!.push(n); });
     return [...byDate.keys()].sort((a, b) => b.localeCompare(a)).map(dateKey => ({ label: groupLabel(dateKey), count: byDate.get(dateKey)!.length, notes: byDate.get(dateKey)! }));
   }, [filtered]);
   const hasActiveFilters = !!(search || subjectFilter || topicFilter || dateFilter !== "all");
+  const clearFilters = () => { setSearch(""); setSubjectFilter(""); setTopicFilter(""); setDateFilter("all"); };
   const selected = notes.find(n => n.id === selectedId) || null;
+  const reasons = selected ? reviewReasons(selected, flags) : [];
+  const queue = mode === "review" ? grouped.flatMap(group => group.notes) : [];
+  const next = queue[(queue.findIndex(note => note.id === selectedId) + 1) % queue.length];
+  const flagHint = flagsStored ? "Flags are saved only in this browser. They do not change your notes." : "This browser is not storing flags, so they will be gone after a reload.";
   // An open note mentions every failed page, but blankness only when it is about this page.
   const notice = selected?.source && pageNotice({ ...selected.source, blank_pages: selected.source.blank_pages.filter(number => number === selected.source?.page_number) });
 
@@ -179,6 +220,7 @@ export default function Home() {
         </select>
         <div className="seg">
           <button className={mode === "grid" ? "active" : ""} onClick={() => setMode("grid")}>Grid</button>
+          <button className={mode === "review" ? "active" : ""} onClick={() => { setMode("review"); clearFilters(); }}>Needs review <span className={`review-count${needsReview.length ? " some" : ""}`}>{needsReview.length}</span></button>
           <button className={mode === "canvas" ? "active" : ""} onClick={() => setMode("canvas")}>Canvas</button>
         </div>
         <button className="btn btn-icon btn-secondary" title="Toggle theme" onClick={() => setTheme(t => t === "light" ? "dark" : "light")}>
@@ -188,10 +230,10 @@ export default function Home() {
         </button>
         <label className="btn btn-primary">{busy ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round" style={{ animation: "dspin .8s linear infinite" }}><path d="M21 12a9 9 0 1 1-9-9" /></svg> : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.97" /><path d="M12 12v9" /><path d="m16 16-4-4-4 4" /></svg>}{busy ? "Processing…" : "Upload scan"}<input type="file" accept="image/*,application/pdf" capture="environment" onChange={upload} disabled={busy} style={{ display: "none" }} /></label>
       </div>
-      {mode === "grid" && topics.length > 0 && <div className="topics-row">
+      {mode !== "canvas" && topics.length > 0 && <div className="topics-row">
         <span className="text-muted" style={{ fontSize: 11, marginRight: 2 }}>Topic:</span>
         {topics.map(t => <button key={t} className={`tag tag-btn${t === topicFilter ? " active" : ""}`} onClick={() => setTopicFilter(cur => cur === t ? "" : t)}>{t}</button>)}
-        {hasActiveFilters && <button className="btn btn-ghost" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => { setSearch(""); setSubjectFilter(""); setTopicFilter(""); setDateFilter("all"); }}>Clear filters</button>}
+        {hasActiveFilters && <button className="btn btn-ghost" style={{ fontSize: 12, padding: "2px 8px" }} onClick={clearFilters}>Clear filters</button>}
       </div>}
     </div>
 
@@ -208,18 +250,23 @@ export default function Home() {
       </div>
     </section>}
 
-    {mode === "grid" && <div className="grid-body">
+    {mode !== "canvas" && <div className="grid-body">
+      {mode === "review" && needsReview.length > 0 && <p className="review-intro">Known import problems, and lines you flagged. Doooodle does not check whether the rest of the text is correct. {flagHint}</p>}
+      {mode === "review" && notes.length > 0 && needsReview.length === 0 && <div className="state-block">
+        <h3>Nothing to review</h3>
+        <p style={{ maxWidth: 420 }}>There are no known import problems, and you have not flagged any lines. That does not mean every line was read correctly. To flag one, open a note and choose “Flag as wrong”.</p>
+      </div>}
       {notes.length === 0 && <div className="state-block">
         <div className="state-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v4" /><path d="M9 21H5a2 2 0 0 1-2-2v-4" /><path d="M3 9V5a2 2 0 0 1 2-2h4" /><path d="M21 15v4a2 2 0 0 1-2 2h-4" /><path d="M9 9h.01" /><path d="M15 15h.01" /><path d="m9 15 6-6" /></svg></div>
         <h2>No notes yet</h2>
         <p className="text-muted" style={{ maxWidth: 340 }}>Scan a handwritten page and Doooodle will crop it, tag it, and transcribe it for you.</p>
       </div>}
 
-      {notes.length > 0 && filtered.length === 0 && <div className="state-block">
+      {(mode === "review" ? needsReview : notes).length > 0 && filtered.length === 0 && <div className="state-block">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round" style={{ opacity: .5 }}><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
         <h3>No notes match</h3>
         <p className="text-muted" style={{ maxWidth: 320 }}>Try a different search term or clear your filters.</p>
-        <button className="btn btn-secondary" onClick={() => { setSearch(""); setSubjectFilter(""); setTopicFilter(""); setDateFilter("all"); }}>Clear filters</button>
+        <button className="btn btn-secondary" onClick={clearFilters}>Clear filters</button>
       </div>}
 
       {grouped.map(group => <div className="date-group" key={group.label}>
@@ -234,6 +281,7 @@ export default function Home() {
               <h5>{note.title}</h5>
               <p>{truncate(note.blocks[0]?.content || "(no text detected)", 92)}</p>
               <div className="tags">
+                {reviewReasons(note, flags).map(reason => <span key={reason} className="tag review-reason">{reason}</span>)}
                 {note.subject && <span className="tag" style={{ border: "1px solid var(--color-accent)", color: "var(--color-accent)" }}>{note.subject}</span>}
                 {note.topic && <span className="tag">{note.topic}</span>}
               </div>
@@ -259,10 +307,21 @@ export default function Home() {
           </div>
           <button className="btn btn-icon btn-secondary" onClick={closeNote}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></button>
         </div>
-        <div className="panel-body">
-          <div className="panel-scan"><div className="panel-scan-frame"><img src={`${API}/uploads/${selected.image_path}`} alt="Handwritten scan preview" /></div></div>
+        {(reasons.length > 0 || next) && <div className="review-bar">
+          <span>{reasons.length ? `Needs review: ${reasons.join(" · ")}` : "Nothing left to review in this note"}</span>
+          {next && next.id !== selected.id && <button className="btn btn-secondary" onClick={() => openNote(next.id)}>Next to review</button>}
+        </div>}
+        <div className="panel-body" key={selected.id}>
+          <div className="panel-scan"><a className="panel-scan-frame" href={`${API}/uploads/${selected.image_path}`} target="_blank" rel="noreferrer" title="Open the scan preview full size" aria-label="Open the scan preview full size"><img src={`${API}/uploads/${selected.image_path}`} alt="Handwritten scan preview" /></a></div>
           <div className="panel-blocks">
-            {selected.blocks.map((block, i) => <div className="field" key={block.id}><label>Line {i + 1}</label><textarea className="input" {...field(`blocks/${block.id}/content`, block.content)} /></div>)}
+            {selected.blocks.length > 0 && <p className="flag-hint">{flagHint}</p>}
+            {selected.blocks.map((block, i) => {
+              const key = flagKey(selected, block), flagged = flags.has(key), action = flagged ? "Remove flag" : "Flag as wrong";
+              return <div className={`field${flagged ? " flagged" : ""}`} key={block.id}>
+                <div className="line-head"><label htmlFor={`line-${block.id}`}>Line {i + 1}{flagged && " · flagged by you"}</label><button className="flag" aria-label={`${action}, line ${i + 1}`} onClick={() => toggleFlag(key)}>{action}</button></div>
+                <textarea id={`line-${block.id}`} className="input" {...field(`blocks/${block.id}/content`, block.content)} />
+              </div>;
+            })}
             {selected.blocks.length === 0 && <p className="text-muted">No text detected on this page.</p>}
           </div>
         </div>
