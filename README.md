@@ -30,7 +30,7 @@ offline. The package versions are pinned on purpose: newer ones install but cann
 ```powershell
 cd frontend
 npm ci
-npm run dev
+npm run dev -- --hostname 127.0.0.1
 ```
 
 Open `http://localhost:3000`.
@@ -82,11 +82,13 @@ Method, limits and earlier results are in the
 - Starting this version adds two tables to an older database and changes no existing table. Make a
   copy first.
 - Scans and notes are not uploaded anywhere. The page does load its fonts from Google Fonts.
-- Run it only on your own PC. There is no login, and the API runs in development mode and accepts
-  requests from any website open in your browser. Do not put it on a network or the internet.
-- To use an API on another address, copy `frontend\.env.example` to `frontend\.env.local`, set
-  `NEXT_PUBLIC_API_URL` and restart the frontend. Your scans and notes then go to that server. If an old
-  checkout still has a `.env.local`, delete it to go back to the local API.
+- Run it only on your own PC. The API listens on loopback with debug mode off and accepts browser
+  requests only from the local frontend at `http://localhost:3000` and `http://127.0.0.1:3000`.
+  There is no login; do not expose these services to a network or the internet.
+- If you intentionally run the frontend on a different local port, set
+  `$env:DOOOODLE_EXTRA_FRONTEND_ORIGINS = "http://127.0.0.1:3001"` before starting the API,
+  replacing the example with your exact frontend origin. For a different local API port, set
+  `NEXT_PUBLIC_API_URL` in `frontend/.env.local` before restarting or rebuilding the frontend.
 
 ## Tests
 
