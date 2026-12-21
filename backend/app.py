@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
@@ -23,8 +24,25 @@ UPLOADS = ROOT / "uploads"
 UPLOADS.mkdir(exist_ok=True)
 ORIGINALS = ROOT / "data" / "originals"  # private: no route serves this folder, /uploads only has the previews
 app = Flask(__name__)
-CORS(app)
+DEFAULT_FRONTEND_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
+FRONTEND_ORIGINS = DEFAULT_FRONTEND_ORIGINS + tuple(
+    origin.strip() for origin in os.environ.get("DOOOODLE_EXTRA_FRONTEND_ORIGINS", "").split(",")
+    if origin.strip() and origin.strip() not in {"*", "null"}
+)
+CORS(app, origins=FRONTEND_ORIGINS)
 init_db()
+
+
+@app.before_request
+def reject_untrusted_browser_origin():
+    # Deny the request itself, not just access to its response. Browsers can send
+    # simple cross-origin POSTs without a preflight. Local CLI clients omit Origin.
+    if request.host.partition(":")[0].lower() not in {"localhost", "127.0.0.1"}:
+        return jsonify(error="Only a local API host is allowed."), 403
+    origin = request.headers.get("Origin")
+    if origin is not None and origin not in FRONTEND_ORIGINS:
+        return jsonify(error="Browser origin is not allowed."), 403
+
 
 
 def load_page(data, doc, index):
@@ -201,4 +219,4 @@ def uploads(filename):
 
 
 if __name__ == "__main__":
-    app.run(port=5000, debug=True)
+    app.run(host="127.0.0.1", port=5000, debug=False)
