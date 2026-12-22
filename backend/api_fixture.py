@@ -20,7 +20,7 @@ class ModelUnavailable(RuntimeError):
 
 
 # Stand in for ocr.py, which loads the real models. Recognition is not what is tested here.
-sys.modules["ocr"] = types.SimpleNamespace(ModelUnavailable=ModelUnavailable, clean_page=lambda image: image.convert("L"), transcribe=None, transcribe_code=None)
+sys.modules["ocr"] = types.SimpleNamespace(ModelUnavailable=ModelUnavailable, clean_page=lambda image: image.convert("L"), transcribe=None, transcribe_code=None, upright=lambda image: image)
 import db  # noqa: E402
 
 TEMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

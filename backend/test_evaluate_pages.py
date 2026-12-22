@@ -77,8 +77,9 @@ class PageBenchmarkTests(unittest.TestCase):
         opened = MagicMock()
         image = opened.__enter__.return_value
         image_api = SimpleNamespace(open=MagicMock(return_value=opened))
-        cleaned = object()
+        turned, cleaned = object(), object()
         ocr = SimpleNamespace(
+            upright=MagicMock(return_value=turned),
             clean_page=MagicMock(return_value=cleaned),
             transcribe=MagicMock(return_value=["first", "second"]),
         )
@@ -86,7 +87,8 @@ class PageBenchmarkTests(unittest.TestCase):
             path = Path("scan.png")
             self.assertEqual(predict_with_production_ocr(Page("a", path, "")), "first\nsecond")
             image_api.open.assert_called_once_with(path)
-            ocr.clean_page.assert_called_once_with(image)
+            ocr.upright.assert_called_once_with(image)
+            ocr.clean_page.assert_called_once_with(turned)
             ocr.transcribe.assert_called_once_with(cleaned)
 
     def test_wrong_line_order_and_punctuation_are_penalized(self):

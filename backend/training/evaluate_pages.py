@@ -116,12 +116,12 @@ def build_report(pages: list[Page], predict: Callable[[Page], str], *, mode: str
 
 def predict_with_production_ocr(page: Page) -> str:
     from PIL import Image
-    from ..ocr import clean_page, transcribe
+    from ..ocr import clean_page, transcribe, upright
 
-    # Match the image branch of POST /notes: clean the uploaded scan first,
+    # Match the image branch of POST /notes: turn the uploaded scan upright, clean it,
     # then pass it through transcribe (which currently cleans it again).
     with Image.open(page.image) as image:
-        return "\n".join(transcribe(clean_page(image)))
+        return "\n".join(transcribe(clean_page(upright(image))))
 
 
 def main(argv: Sequence[str] | None = None) -> None:

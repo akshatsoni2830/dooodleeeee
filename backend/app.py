@@ -14,10 +14,10 @@ from PIL import Image
 
 try:
     from .db import connect, init_db
-    from .ocr import ModelUnavailable, clean_page, transcribe, transcribe_code
+    from .ocr import ModelUnavailable, clean_page, transcribe, transcribe_code, upright
 except ImportError:  # Supports `python backend/app.py` as well as module imports.
     from db import connect, init_db
-    from ocr import ModelUnavailable, clean_page, transcribe, transcribe_code
+    from ocr import ModelUnavailable, clean_page, transcribe, transcribe_code, upright
 
 ROOT = Path(__file__).parent
 UPLOADS = ROOT / "uploads"
@@ -116,8 +116,9 @@ def create_note():
                 darkest, lightest = image.convert("L").getextrema()
                 # Kept but labelled: this may be a separator page, or damage that pdfium drew as white without an error.
                 page["blank"] = darkest == lightest
-                photo, image = image, clean_page(image)
                 error, code = "Text recognition failed.", 500
+                photo = upright(image)  # turns only the preview and what is read, never the stored original
+                image = clean_page(photo)
                 lines = transcribe_code(photo) if mode == "code" else transcribe(image)
                 error, code = "The page preview could not be saved.", 500
                 preview = UPLOADS / f"{uuid4().hex}.png"

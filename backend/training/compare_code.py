@@ -120,9 +120,9 @@ def available_readers() -> dict[str, Callable]:
 
     # The same steps as POST /notes. code-before is Code reading before it used the untouched photo.
     return {
-        "notes": lambda image: ocr.transcribe(ocr.clean_page(image)),
-        "code-before": lambda image: ocr.transcribe_code(image, boosted=True),
-        "code": ocr.transcribe_code,
+        "notes": lambda image: ocr.transcribe(ocr.clean_page(ocr.upright(image))),
+        "code-before": lambda image: ocr.transcribe_code(ocr.upright(image), boosted=True),
+        "code": lambda image: ocr.transcribe_code(ocr.upright(image)),
     }
 
 

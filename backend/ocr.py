@@ -15,10 +15,10 @@ import numpy as np
 from PIL import Image, ImageEnhance, ImageOps
 
 try:
-    from .line_layout import covers, ink_line_boxes, straighten, tilt, turn
+    from .line_layout import around, lines_on, straighten, tilt, turn
     from .punctuation import close_punctuation
 except ImportError:  # Supports `python backend/app.py`.
-    from line_layout import covers, ink_line_boxes, straighten, tilt, turn
+    from line_layout import around, lines_on, straighten, tilt, turn
     from punctuation import close_punctuation
 
 
@@ -64,20 +64,58 @@ def detector():
         raise ModelUnavailable("PaddleOCR is unavailable. Install backend requirements.") from exc
 
 
+def find_text(page: Image.Image) -> list[tuple[int, int, int, int]]:
+    """Boxes around the pieces of text that Paddle finds, including faint ones that its own reader would drop."""
+    corners = [np.asarray(quad, dtype=int) for quad in detector().ocr(np.asarray(page.convert("RGB")), rec=False, cls=False)[0] or []]
+    return [(*map(int, quad.min(axis=0)), *map(int, quad.max(axis=0) + 1)) for quad in corners]
+
+
+def read_english(crop: Image.Image) -> tuple[str, float]:
+    """Read one line with the English recognizer that PaddleOCR already loads."""
+    read = detector().ocr(np.asarray(crop.convert("RGB")), det=False, cls=False)[0]
+    return read[0] if read else ("", 0.0)
+
+
+def upright(photo: Image.Image) -> Image.Image:
+    """Turn a sideways or upside-down page so that its writing can be read. When in doubt, leave it as it is.
+
+    Text found along the page's height means that it lies on its side. Which way is up is settled by reading the
+    longest pieces both ways: a page is turned only if that gives clearly more text.
+    """
+    def wide(page: Image.Image) -> list[tuple[int, int, int, int]]:
+        return sorted((box for box in find_text(page) if box[2] - box[0] > 1.5 * (box[3] - box[1])), key=lambda box: box[0] - box[2])
+
+    def much(boxes: list[tuple[int, int, int, int]]) -> int:
+        return sum((right - left) ** 2 for left, _, right, _ in boxes)
+
+    photo = ImageOps.exif_transpose(photo)
+    page = clean_page(clean_page(photo))
+    boxes, quarter = wide(page), page.transpose(Image.Transpose.ROTATE_90)
+    sideways = wide(quarter)
+    if on_side := much(sideways) > 1.5 * much(boxes):
+        page, boxes = quarter, sideways
+    now = after = 0.0
+    for box in boxes[:12]:
+        crop = page.crop(box)
+        for flipped in (False, True):
+            text, sure = read_english(crop.transpose(Image.Transpose.ROTATE_180) if flipped else crop)
+            now, after = now + len(text) * sure * (not flipped), after + len(text) * sure * flipped
+    if after > 1.15 * now + 2:
+        return photo.transpose(Image.Transpose.ROTATE_270 if on_side else Image.Transpose.ROTATE_180)
+    if on_side and now > 1.15 * after + 2:
+        return photo.transpose(Image.Transpose.ROTATE_90)
+    return photo
+
+
+def detect_lines(page: Image.Image) -> list[list[tuple[int, int, int, int]]]:
+    """Written lines in reading order, each as its pieces from left to right with wide gaps between them."""
+    if os.environ.get("DOOOODLE_OCR_LAYOUT") == "paddle":
+        return [[box] for box in sorted(find_text(page), key=lambda box: (box[1], box[0]))]
+    return lines_on(page, find_text(page))
+
+
 def detect_line_boxes(page: Image.Image) -> list[tuple[int, int, int, int]]:
-    """Use whole lines found from the ink; keep Paddle's boxes and order when they are not a safe choice."""
-    found = detector().ocr(np.asarray(page.convert("RGB")), cls=True)[0] or []
-    boxes = []
-    for item in found:
-        points = np.asarray(item[0], dtype=int)
-        left, top = points.min(axis=0)
-        right, bottom = points.max(axis=0)
-        boxes.append((int(left), int(top), int(right + 1), int(bottom + 1)))
-    if os.environ.get("DOOOODLE_OCR_LAYOUT") != "paddle":
-        lines = ink_line_boxes(page)
-        if lines and covers(lines, boxes):  # never give up text that Paddle did find
-            return lines
-    return boxes
+    return [around(line) for line in detect_lines(page)]
 
 
 def recognize_crops(
@@ -99,7 +137,9 @@ def recognize_crops(
 
 def transcribe(image: Image.Image) -> list[str]:
     page = straighten(clean_page(image))
-    return [text for text in recognize_crops(page, detect_line_boxes(page)) if text]
+    lines = detect_lines(page)
+    read = iter(recognize_crops(page, [piece for line in lines for piece in line]))
+    return [text for line in lines if (text := " ".join(filter(None, [next(read) for _ in line])))]
 
 
 def transcribe_code(photo: Image.Image, *, boosted: bool = False) -> list[str]:
@@ -118,6 +158,5 @@ def transcribe_code(photo: Image.Image, *, boosted: bool = False) -> list[str]:
     source = page if boosted else turn(ImageOps.exif_transpose(photo).convert("L"), degrees)
     lines = []
     for box in detect_line_boxes(page):
-        read = detector().ocr(np.asarray(source.crop(box).convert("RGB")), det=False, cls=False)[0]
-        lines.append(read[0][0] if read else "")
+        lines.append(read_english(source.crop(box))[0])
     return lines
