@@ -1,4 +1,6 @@
 import unittest
+from contextlib import nullcontext
+from unittest.mock import patch
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -103,6 +105,21 @@ class CleanLayoutTests(unittest.TestCase):
         draw.line((520, 0, 512, 479), fill=70, width=5)
         self.assertEqual(len(line_boxes(page)), 5)
 
+    def test_a_short_word_apart_from_the_rest_is_kept_even_if_the_detector_missed_it(self):
+        page = Image.new("L", (1000, 480), 255)
+        page.paste(self.draw_lines(), (180, 0))
+        ImageDraw.Draw(page).ellipse((60, 217, 72, 223), fill=30)  # an "a", without tall letters
+        line = lines_on(page, [(224, 40 + 80 * i, 960, 67 + 80 * i) for i in range(5)])[2]
+        self.assertLess(line[0][0], 62)
+
+    def test_a_long_low_word_is_not_taken_for_a_ruled_line(self):
+        page = self.draw_lines()
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((40, 195, 330, 235), fill=255)
+        low = [(50 + 9 * i, 224 - 16 * (i % 2)) for i in range(23)]  # joined up, like "women"
+        draw.line(low, fill=30, width=4)
+        self.assertLess(lines_on(page, [(340, 200, 780, 227)])[2][0][0], 52)
+
     def test_shadows_do_not_hide_lines(self):
         page = self.draw_lines()
         shadow = Image.linear_gradient("L").rotate(90).resize(page.size).point(lambda value: 150 + value * 105 // 255)
@@ -147,10 +164,37 @@ class CleanLayoutTests(unittest.TestCase):
         self.assertEqual(rows([]), [])
 
     def test_only_columns_of_text_are_divided(self):
-        self.assertEqual(column_gap([box for y in range(0, 400, 80) for box in ((0, y, 400, y + 40), (500, y, 900, y + 40))]), (450, 0))
+        self.assertEqual(column_gap([box for y in range(0, 400, 80) for box in ((0, y, 400, y + 40), (500, y, 900, y + 40))]), (400, 500, 0))
         self.assertIsNone(column_gap([box for y in range(0, 400, 80) for box in ((0, y, 200, y + 40), (800, y, 900, y + 40))]), "a list")
         self.assertIsNone(column_gap([(0, y, 900, y + 40) for y in range(0, 400, 80)]))
         self.assertIsNone(column_gap([]))
+
+    def test_a_hole_in_what_the_detector_found_does_not_cut_through_words(self):
+        page = self.draw_lines()
+        holed = [box for y in (40, 120, 200, 280, 360) for box in ((44, y, 400, y + 27), (480, y, 780, y + 27))]
+        self.assertIsNotNone(column_gap(holed))
+        self.assertEqual([len(line) for line in lines_on(page, holed)], [1] * 5)
+        self.assertEqual(len(lines_on(self.draw_lines(columns=True), [])), 10, "a real gap still divides the page")
+
+    def test_a_mark_far_from_any_line_never_gives_an_upside_down_box(self):
+        page = Image.new("L", (1000, 900), 255)
+        page.paste(self.draw_lines(), (0, 0))
+        ImageDraw.Draw(page).line((900, 700, 912, 726), fill=30, width=4)
+        for line in ink_lines(page):
+            for left, top, right, bottom in line:
+                self.assertTrue(left < right and top < bottom)
+
+    def test_unevenly_spaced_lines_that_the_detector_missed_are_still_read(self):
+        page, tops = Image.new("L", (1000, 520), 255), (20, 130, 200, 310, 400)
+        for top in tops:
+            page.paste(self.draw_lines().crop((0, 40, 1000, 70)), (0, top))
+        seen = [(44, top, 780, top + 27) for top in tops[1:]]
+        for wrong in (None, 220):  # as measured, and as if measured badly the first time
+            with patch("backend.line_layout._line_pitch", return_value=wrong) if wrong else nullcontext():
+                lines = lines_on(page, seen)
+            self.assertEqual([round(line[0][1] / 10) for line in lines], [2, 13, 20, 31, 40])
+        with patch("backend.line_layout.covers", return_value=False):  # nothing but the detector's boxes to go by
+            self.assertEqual(len(lines_on(page, seen)), 5)
 
     def test_text_that_only_the_detector_saw_is_put_back_once(self):
         lines = [[(0, 0, 400, 40)], [(0, 160, 400, 200)]]

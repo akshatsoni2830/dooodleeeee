@@ -102,10 +102,11 @@ def _line_pitch(profile: np.ndarray, letter: float) -> float:
     return 1.9 * letter
 
 
-def ink_lines(page: Image.Image) -> list[list[Box]] | None:
+def ink_lines(page: Image.Image, pitch: float | None = None) -> list[list[Box]] | None:
     """Return the written lines, top to bottom, or None when the page is not plain writing.
 
-    A line is a list of pieces from left to right, divided wherever there is a wide blank gap.
+    A line is a list of pieces from left to right, divided wherever there is a wide blank gap. pitch is the distance
+    between lines, measured from the page unless it is given.
     """
     gray = np.asarray(page.convert("L"))
     height, width = gray.shape
@@ -119,10 +120,11 @@ def ink_lines(page: Image.Image) -> list[list[Box]] | None:
     parts, centres = parts[1:], centres[1:]
     left, top, wide, high, area = parts.T
     on_edge = (left <= 1) | (top <= 1) | (left + wide >= width - 1) | (top + high >= height - 1)
-    rule_scrap = by_rule == area
     letters = area >= 40
     if letters.sum() < 3:
         return None
+    # A joined-up word can also lie along a rule, but what is left of a rule is thin.
+    rule_scrap = (by_rule == area) & (np.minimum(wide, high) < 0.4 * np.median(high[letters]))
     speck = area < max(12, 0.012 * np.median(high[letters]) ** 2)
     keep = ~speck & ~rule_scrap & ~(on_edge & (high > 0.12 * height))
     parts, centres = parts[keep], centres[keep]
@@ -132,12 +134,9 @@ def ink_lines(page: Image.Image) -> list[list[Box]] | None:
     by_height = body[np.argsort(body[:, 3])]
     share = np.cumsum(by_height[:, 2])
     letter = float(by_height[np.searchsorted(share, share[-1] / 2), 3])  # typical height, weighted by width
-    flat = (parts[:, 2] > 2 * letter) & (parts[:, 3] < 0.12 * parts[:, 2])  # what is left of a ruled line or fold
-    ink[np.isin(labels, np.flatnonzero(keep)[flat] + 1)] = 0
-    parts, centres = parts[~flat], centres[~flat]
 
     profile = ink.sum(axis=1).astype(np.float64)
-    pitch = _line_pitch(profile, letter)
+    pitch = pitch or _line_pitch(profile, letter)
     smooth = _smooth(profile, max(1.5, 0.13 * pitch))
     floor = 0.012 * np.sqrt(width * letter)
     peaks = [i for i in range(1, height - 1) if smooth[i - 1] <= smooth[i] > smooth[i + 1] and smooth[i] > floor]
@@ -174,7 +173,8 @@ def ink_lines(page: Image.Image) -> list[list[Box]] | None:
     lines = []
     for i, row in enumerate(rows_):
         mine = parts[(owner == i) & ~tall]
-        spans = [(x, max(y, row - 0.75 * pitch), x + w, min(y + h, row + 0.75 * pitch)) for x, y, w, h, _ in mine]
+        above, below = row - 0.75 * pitch, row + 0.75 * pitch
+        spans = [(x, max(y, above), x + w, min(y + h, below)) for x, y, w, h, _ in mine if y < below and y + h > above]
         for x, y, w, h, _ in parts[tall]:  # strokes that touch several lines are shared between them
             start, end = max(y, cuts[i]), min(y + h, cuts[i + 1])
             if end - start > 0.25 * pitch:
@@ -215,16 +215,21 @@ def covers(lines: list[Box], found: list[Box]) -> bool:
     return inside >= 0.7 * total and stacked <= 0.1 * len(lines)
 
 
+def spacing(found: list[Box]) -> float:
+    """Distance between lines, going by the steps from each fragment to the next one below it."""
+    middle = [(top + bottom) / 2 for _, top, _, bottom in found]
+    below = [min((n - m for (c, _, d, _), n in zip(found, middle) if n - m > 0.5 * (bottom - top) and min(d, right) > max(c, left)), default=None)
+             for (left, top, right, bottom), m in zip(found, middle)]
+    return float(np.median([step for step in below if step] or [1.6 * np.median([box[3] - box[1] for box in found] or [1])]))
+
+
 def rows(found: list[Box]) -> list[list[Box]]:
     """Join a detector's fragments that stand on the same written line, however wide the gap between them.
 
     Going left to right, a fragment continues the line whose last fragment is level with it. One that is not
     clearly closer to one line than to the next starts its own, so neighbouring lines are never joined.
     """
-    middle = [(top + bottom) / 2 for _, top, _, bottom in found]
-    below = [min((n - m for (c, _, d, _), n in zip(found, middle) if n - m > 0.5 * (bottom - top) and min(d, right) > max(c, left)), default=None)
-             for (left, top, right, bottom), m in zip(found, middle)]
-    pitch = np.median([step for step in below if step] or [1.6 * np.median([box[3] - box[1] for box in found] or [1])])
+    pitch = spacing(found)
     lines: list[list[Box]] = []
     for left, top, right, bottom in sorted(found):
         free = [line for line in lines if left > line[-1][2] - 0.3 * min(right - left, line[-1][2] - line[-1][0])]
@@ -236,8 +241,9 @@ def rows(found: list[Box]) -> list[list[Box]]:
     return sorted(lines, key=lambda line: float(np.median([(top + bottom) / 2 for _, top, _, bottom in line])))
 
 
-def column_gap(found: list[Box]) -> tuple[int, int] | None:
-    """Where two columns of text part, and where they start below any heading. None for one column, a list, or in doubt.
+def column_gap(found: list[Box]) -> tuple[int, int, int] | None:
+    """Left and right edge of the gap between two columns, and where they start below any heading. None for one
+    column, a list, or in doubt.
 
     Between columns the gap is narrow next to the text on both sides. In a list with numbers or meanings on the
     right, the gap is wider than the text beside it, and each row belongs together.
@@ -263,8 +269,17 @@ def column_gap(found: list[Box]) -> tuple[int, int] | None:
         rank = (-titles, min(after) - x)
         if gap < 1.4 * text and (best is None or rank > best[0]):
             top = (max(b[3] for line in lines[:titles] for b in line) + min(b[1] for b in body)) // 2 if titles else 0
-            best = rank, ((x + min(after)) // 2, top)
+            best = rank, (x, min(after), top)
     return best and best[1]
+
+
+def is_blank(page: Image.Image, gap: tuple[int, int, int]) -> bool:
+    """Whether the middle of a gap really has no writing. A detector that misses words sees gaps where there are none."""
+    left, right, top = gap
+    ink = _without_rules(_ink(np.asarray(page.convert("L"))))[0][top:]
+    edge = (right - left) // 4
+    text = np.flatnonzero(ink.any(axis=0))
+    return text.size > 0 and ink[:, left + edge:right - edge].mean() < 0.35 * ink[:, text[0]:text[-1] + 1].mean()
 
 
 def with_missed(lines: list[list[Box]], found: list[Box]) -> list[list[Box]]:
@@ -288,13 +303,13 @@ def with_missed(lines: list[list[Box]], found: list[Box]) -> list[list[Box]]:
     return [lines[i] for i in np.argsort(middles, kind="stable")]
 
 
-def plain_lines(page: Image.Image, found: list[Box]) -> list[list[Box]] | None:
+def plain_lines(page: Image.Image, found: list[Box], pitch: float | None = None) -> list[list[Box]] | None:
     """ink_lines without the flat scraps that a ruled line or fold leaves where the detector saw no text."""
-    lines = ink_lines(page)
+    lines = ink_lines(page, pitch)
     if lines is None:
         return None
     usual = np.median([d - b for line in lines for _, b, _, d in line])
-    return [kept for line in lines if (kept := [(a, b, c, d) for a, b, c, d in line if d - b > 0.45 * usual
+    return [kept for line in lines if (kept := [(a, b, c, d) for a, b, c, d in line if d - b > 0.3 * usual
             or any(min(c, r) > max(a, l) and min(d, u) > max(b, t) for l, t, r, u in found)])]
 
 
@@ -312,21 +327,29 @@ def join_near(lines: list[list[Box]]) -> list[list[Box]]:
 
 def lines_on(page: Image.Image, found: list[Box]) -> list[list[Box]]:
     """Written lines in reading order, each as its pieces from left to right. found is what a detector saw."""
-    def finish(lines: list[list[Box]] | None, found: list[Box]) -> list[list[Box]]:
-        good = lines and covers([around(line) for line in lines], found)
-        return join_near(with_missed(lines, found) if good else rows(found))
+    def finish(page: Image.Image, lines: list[list[Box]] | None, found: list[Box]) -> list[list[Box]]:
+        for again in (False, True):
+            if again:  # unevenly spaced lines can be measured wrongly, so go by the detector's
+                lines = plain_lines(page, found, spacing(found))
+            if lines and covers([around(line) for line in lines], found):
+                return join_near(with_missed(lines, found))
+        unseen = [(a, b, c, d) for line in lines or [] for a, b, c, d in line
+                  if not any(min(c, r) > max(a, l) and min(d, u) > max(b, t) for l, t, r, u in found)]
+        return join_near(rows(found + unseen))
 
     lines = plain_lines(page, found)
-    split = column_gap(found) or column_gap([piece for line in lines or [] for piece in line])
+    gaps = (column_gap(boxes) for boxes in (found, [piece for line in lines or [] for piece in line]))
+    split = next((gap for gap in gaps if gap and is_blank(page, gap)), None)
     if not split:
-        return finish(lines, found)
-    x, y = split
+        return finish(page, lines, found)
+    x, y = (split[0] + split[1]) // 2, split[2]
     both = []
     for left, top, right, bottom in ((0, 0, page.width, y), (0, y, x, page.height), (x, y, page.width, page.height)):
         if top == bottom:
             continue  # no heading
         inside = [(max(a, left) - left, max(b, top) - top, min(c, right) - left, min(d, bottom) - top) for a, b, c, d in found
                   if min(c, right) - max(a, left) > 0.5 * min(d - b, c - a) and top < (b + d) / 2 <= bottom]
-        part = finish(plain_lines(page.crop((left, top, right, bottom)), inside), inside)
+        area = page.crop((left, top, right, bottom))
+        part = finish(area, plain_lines(area, inside), inside)
         both += [[(a + left, b + top, c + left, d + top) for a, b, c, d in line] for line in part]
     return both
