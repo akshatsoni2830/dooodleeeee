@@ -28,13 +28,17 @@ def within(strip: Box, found: list[Box]) -> list[Box]:
 
 def unmerge(strip: Box, seen: list[Box]) -> list[Box]:
     """Cut a strip between lines that the detector saw one above the other in it. The reader would only read one of them."""
+    left, first, right, last = strip
+    tallest, edge = max((box[3] - box[1] for box in seen), default=0), 0.05 * (last - first)
+    seen = [box for box in seen if (box[1] - first > edge and last - box[3] > edge) or box[2] - box[0] > 0.5 * (right - left)
+            or box[3] - box[1] > 0.8 * tallest]  # the rest are parts of letters that peek in from a neighbour
     usual = np.median([box[3] - box[1] for box in seen] or [0])
     lines = [around(row) for row in rows([box for box in seen if box[3] - box[1] > 0.5 * usual])]
     cuts = [(above[3] + below[1]) // 2 for above, below in zip(lines, lines[1:])
             if below[1] >= above[3] - 0.2 * min(above[3] - above[1], below[3] - below[1])
             and min(above[2], below[2]) - max(above[0], below[0]) > 0.5 * min(above[2] - above[0], below[2] - below[0])]
-    edges = [strip[1], *cuts, strip[3]]
-    return [(strip[0], top, strip[2], bottom) for top, bottom in zip(edges, edges[1:]) if top < bottom]
+    edges = [first, *cuts, last]
+    return [(left, top, right, bottom) for top, bottom in zip(edges, edges[1:]) if top < bottom]
 
 
 def parts(ink: np.ndarray, box: Box) -> list[Box]:

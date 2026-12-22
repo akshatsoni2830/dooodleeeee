@@ -92,6 +92,15 @@ def test_only_lines_seen_one_above_the_other_are_cut_apart():
         assert unmerge(strip, one) == [strip], one
 
 
+def test_letters_of_the_next_line_that_peek_into_a_strip_do_not_cut_it():
+    strip, line = (0, 0, 1300, 136), (0, 20, 1290, 90)
+    for peeking in ([(960, 85, 1290, 136)], [(960, 95, 1290, 132)], [(200, 0, 330, 24)], [(200, 0, 330, 24), (960, 85, 1290, 136)]):
+        assert unmerge(strip, [line, *peeking]) == [strip], peeking
+    assert len(unmerge(strip, [(0, 5, 1290, 60), (0, 75, 1200, 136)])) == 2, "a whole line that touches the edge still counts"
+    assert len(unmerge(strip, [(0, 5, 1290, 60), (0, 75, 300, 130)])) == 2, "a short last line still counts"
+    assert len(unmerge(strip, [(0, 5, 1290, 60), (0, 80, 300, 136)])) == 2, "also when it touches the edge, as it is as tall as the other"
+
+
 def test_nothing_is_read_from_a_strip_without_writing_and_one_empty_line_marks_it():
     page, draw = sheet()
     clutter(page, (0, 0, 1600, 200))
@@ -110,6 +119,15 @@ def test_writing_that_the_detector_misses_is_still_read():
     assert lines == ["kept"] and asked == [strip], "by the look of its ink"
     lines, asked = transcribe(page, [dark], [], lambda box: ("kept", True), closer=lambda alone: [(60, 70, 800, 90)])
     assert lines == ["kept"] and asked == [dark], "by a closer look"
+    tall = lambda alone: [(60, 70, 800, 90)] if (np.ptp(np.asarray(alone), axis=1) > 20).sum() > 28 else []
+    lines, asked = transcribe(page, [dark], [], lambda box: ("kept", True), closer=tall)
+    assert lines == ["kept"] and asked == [dark], "by a closer look at a larger size"
+
+
+def test_what_the_detector_sees_on_blank_paper_is_not_writing():
+    page = sheet()[0]
+    lines, asked = transcribe(page, [(0, 100, 1600, 160)], [], lambda box: ("1 000 000", True), closer=lambda alone: [(60, 70, 800, 90)])
+    assert lines == [""] and not asked
 
 
 def test_a_strip_that_runs_on_is_read_again_from_what_was_seen_in_it():

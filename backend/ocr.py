@@ -160,20 +160,22 @@ def recognize_crops(
     return [text for text, _ in read_crops(page, boxes)]
 
 
-def look_closer(page: Image.Image, box: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
-    """What the detector finds in a strip on its own, at the size it is best at.
+def look_closer(page: Image.Image, ink: np.ndarray, box: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
+    """What the detector finds in a strip on its own, at sizes it is good at.
 
-    On a whole page it misses some large or widely spaced handwriting. The larger size is for strips of several lines.
+    On a whole page it misses some large or widely spaced handwriting. Folds, or several lines in a strip, need the larger sizes.
     """
+    if ink[box[1]:box[3], box[0]:box[2]].mean() < 0.005:
+        return []  # on blank paper it sees things
     strip = page.crop(box)
-    for height in (24, 64):
+    for height, share in ((24, 0.1), (64, 0.1), (32, 0.3), (48, 0.3)):  # share of the width that has to be text
         scale = min(height / strip.height, 860 / strip.width)
         small = strip.resize((max(1, round(strip.width * scale)), max(1, round(strip.height * scale))), Image.LANCZOS)
         alone = Image.new("L", (small.width + 100, 160), int(np.percentile(np.asarray(small), 80)))
         down = 80 - small.height // 2
         alone.paste(small, (50, down))
         found = find_text(alone)
-        if sum(right - left for left, _, right, _ in found) > 0.1 * small.width:
+        if sum(right - left for left, _, right, _ in found) > share * small.width:
             return [(int(box[0] + (a - 50) / scale), int(box[1] + (b - down) / scale), int(box[0] + (c - 50) / scale), int(box[1] + (d - down) / scale)) for a, b, c, d in found]
     return []
 
@@ -186,11 +188,11 @@ def read_line(page: Image.Image, ink: np.ndarray, line: list[tuple[int, int, int
 
     texts, unread = [""], False
     for piece in line:
-        for i, strip in enumerate(unmerge(piece, within(piece, found) or look_closer(page, piece))):
+        for i, strip in enumerate(unmerge(piece, within(piece, found) or look_closer(page, ink, piece))):
             if i:
                 texts.append("")
             for box in parts(ink, strip):
-                seen = within(box, found) or look_closer(page, box)
+                seen = within(box, found) or look_closer(page, ink, box)
                 if not seen and not like_writing(ink, box):
                     unread = True
                 elif text := read(box):
