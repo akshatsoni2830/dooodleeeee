@@ -66,8 +66,11 @@ differ, so do not compare the rows with each other.
 
 - **Code mode is not reliable yet.** It is better than normal reading for code, but nearly half the
   characters on a whole page are still wrong. Real handwritten HTML has not been measured.
-- **Also weak:** shadowed phone photos, two-column pages (the lines get mixed up), drawings, maths,
-  and photos stored sideways.
+- **Also weak:** shadowed phone photos, two-column pages (the lines get mixed up), drawings and maths.
+- **Sideways and upside-down pages** are turned before reading. If it is not clear which way is up, the
+  page is left as it is. Your original file is never changed.
+- **Lines that could not be read** are left empty in their place, for you to fill in or ignore. On a photo
+  with a messy background, the reader can still make up a sentence that is not on the page.
 - **Not measured:** your own handwriting. Results vary a lot between writers.
 - Nothing is dropped to improve these numbers.
 

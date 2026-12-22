@@ -105,6 +105,47 @@ order for columns, diagrams, and whenever the new lines would miss text that Pad
 found. Set `DOOOODLE_OCR_LAYOUT=paddle` in the shell that starts the app or benchmark
 to always use Paddle's boxes.
 
+Before that, a sideways or upside-down page is turned, unless it is unclear which way is up.
+
+Each crop is then checked, because the handwriting reader always answers, even for a table
+top or blank paper. A crop is read only if the detector finds text in it or its ink looks like
+writing. It is cut at very wide blank gaps, and between lines that were merged. A reading that
+repeats itself or never ends is tried once more on just the detected text. Whatever still
+cannot be read stays as an empty line, so that it shows up under **Needs review**.
+
+`DOOOODLE_OCR_LAYOUT=pieces` turns on an experimental layout that keeps columns and list rows
+apart. Code mode does not use it.
+
+## Made-up text and page turning
+
+172 generated pages that were not used for development: public IAM handwriting and
+handwriting-style fonts on ruled and folded paper, some on a cluttered table, and dense
+printed pages. Every version was run once. The first version of the checks was tried on 150
+other unseen pages, where 4 got worse. Two faults were fixed, and these pages are new.
+
+Character error, with the worst page in brackets:
+
+| Pages | Released layout + turning | **Default** | `pieces` |
+| --- | ---: | ---: | ---: |
+| Few lines on a cluttered table (32) | 235% (2786%) | **43%** (176%) | 34% (133%) |
+| Notebook lists, columns, prices (64) | 59% (529%) | **42%** (84%) | 11% (55%) |
+| Plain handwritten prose (56) | 5.9% (58%) | **5.7%** (25%) | 5.8% (25%) |
+| Dense printed (20) | 34% (262%) | **25%** (75%) | 15% (74%) |
+| All: made-up characters | 16.3% (2771%) | **4.9%** (157%) | 2.7% (103%) |
+| All: lines missed, of 2234 | 548 | **454** | 120 |
+| All: words missed | 14.5% | **12.4%** | 9.3% |
+
+- **Default against the released layout:** 66 pages better, 5 worse, the largest by 13 points.
+- **`pieces` against the default:** 88 pages better, 16 worse, by up to 59 points, mostly on
+  cluttered photos. That is why it is not the default.
+- **Turning:** of 450 turned copies of the earlier 150 pages, 418 came out upright, 30 were left
+  alone and 2 ended upside down. None of the 322 upright pages was turned.
+- **Time per page** (median, RTX 4060 laptop): handwriting 1.1 to 1.3 s before, 2.6 to 3.7 s now;
+  dense printed 7.5 s before, 9.8 s now.
+- **Limits:** a fluent made-up sentence passes the checks. A few real lines are left empty: 3 were
+  found on the handwritten pages above. Two-column pages are still mixed up by default. The pages
+  are generated, so they show failures, not accuracy on real notes.
+
 ## Accuracy pass: whole lines and punctuation
 
 Real OCR (TrOCR small, PaddleOCR 2.10, RTX 4060 laptop) on public IAM handwriting,
