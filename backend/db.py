@@ -24,4 +24,16 @@ def init_db():
           id INTEGER PRIMARY KEY, note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
           content TEXT NOT NULL, block_order INTEGER NOT NULL
         );
+        -- One row per upload. The untouched file is data/originals/<id>.
+        CREATE TABLE IF NOT EXISTS imports (
+          id TEXT PRIMARY KEY, filename TEXT NOT NULL, mimetype TEXT NOT NULL,
+          sha256 TEXT NOT NULL, size INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        -- One row per page of an upload: note_id when it was imported, error when it was not.
+        -- blank marks an imported page of one flat colour: really empty, or damaged without pdfium noticing.
+        CREATE TABLE IF NOT EXISTS import_pages (
+          import_id TEXT NOT NULL REFERENCES imports(id), page_number INTEGER NOT NULL,
+          note_id INTEGER UNIQUE REFERENCES notes(id), error TEXT, blank INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (import_id, page_number)
+        );
         """)
