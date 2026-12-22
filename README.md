@@ -75,7 +75,7 @@ differ, so do not compare the rows with each other.
 - Nothing is dropped to improve these numbers.
 
 Method, limits and earlier results are in the
-[full-page OCR benchmark](backend/training/FULL_PAGE_BENCHMARK.md).
+[full-page OCR benchmark](backend/training/FULL_PAGE_BENCHMARK.md). The [real-photo experiment report](backend/training/REAL_PHOTO_EXPERIMENTS.md) explains why newer experimental readers have not replaced the released default.
 
 ## Your data
 
