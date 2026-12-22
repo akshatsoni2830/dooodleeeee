@@ -37,6 +37,14 @@ test("handwriting is the default and its request is unchanged", async () => {
   assert.equal(await page.getByText("experimental Code OCR").count(), 0);
 });
 
+test("handwriting that could not be read is reported, and does not hide the text that was", async () => {
+  answer = { status: 201, json: [note(1, ["", "a real line", ""])] };
+  await upload();
+  await says("Converted to editable blocks. 2 lines could not be read and were left empty.");
+  const card = page.locator(".sticky-card").filter({ hasText: "2 lines could not be read" });
+  assert.equal(await card.locator("p").first().textContent(), "a real line");
+});
+
 test("Code is explicit, labelled, honest about unread lines, and lasts one import", async () => {
   assert.deepEqual(await choice().locator("option").allTextContents(), ["Handwriting", "Code (experimental)"]);
   await choice().selectOption("code");

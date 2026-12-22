@@ -85,16 +85,13 @@ def test_each_reader_uses_the_same_lines_and_only_its_own_recognizer():
     boxes = [(0, 0, 50, 20), (0, 20, 50, 40), (0, 40, 50, 60)]
     engine = types.SimpleNamespace(ocr=MagicMock(side_effect=[[[("x  = 1 ;", 0.11)]], [[("", 0.0)]], [None]]))
     page = Image.new("L", (60, 60), 255)
-    with patch.object(ocr, "detect_lines", return_value=[[box] for box in boxes]), patch.object(ocr, "tilt", return_value=0.0), patch.object(ocr, "straighten", side_effect=lambda image: image), patch.object(ocr, "detector", return_value=engine):
-        with patch.object(ocr, "recognize_crops", side_effect=AssertionError("TrOCR must not run")):
+    with patch.object(ocr, "detect_line_boxes", return_value=boxes), patch.object(ocr, "find_text", return_value=boxes), patch.object(ocr, "tilt", return_value=0.0), patch.object(ocr, "straighten", side_effect=lambda image: image), patch.object(ocr, "detector", return_value=engine):
+        with patch.object(ocr, "read_crops", side_effect=AssertionError("TrOCR must not run")):
             assert ocr.transcribe_code(page) == ["x  = 1 ;", "", ""], "low scores and empty lines are kept, and spacing is untouched"
         assert all(call.kwargs == {"det": False, "cls": False} for call in engine.ocr.call_args_list) and engine.ocr.call_count == 3
-        with patch.object(ocr, "recognize_crops", return_value=["prose", "", "more"]) as recognize:
-            assert ocr.transcribe(page) == ["prose", "more"]
-        assert recognize.call_args.args[1] == boxes and engine.ocr.call_count == 3
-    apart = [[boxes[0], (900, 0, 950, 20)], [boxes[1], (900, 20, 950, 40)], [boxes[2]]]
-    with patch.object(ocr, "detect_lines", return_value=apart), patch.object(ocr, "straighten", side_effect=lambda image: image), patch.object(ocr, "recognize_crops", return_value=["milk", "2.50", "", "7", ""]):
-        assert ocr.transcribe(page) == ["milk 2.50", "7"], "a number at the right stays on its line, and is kept when the rest cannot be read"
+        with patch.object(ocr, "read_crops", side_effect=lambda _, crops: [(("prose", "", "more")[crop[1] // 20], True) for crop in crops]):
+            assert ocr.transcribe(page) == ["prose", "", "more"], "a line that could not be read keeps its place"
+        assert engine.ocr.call_count == 3
 
 
 def test_code_reads_the_untouched_photo_and_handwriting_the_cleaned_page():

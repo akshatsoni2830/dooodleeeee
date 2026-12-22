@@ -125,8 +125,9 @@ export default function Home() {
       const summary = missed ? `Converted ${created.length} of ${created.length + missed} pages.` : created.length > 1 ? `Converted ${created.length} pages to editable blocks.` : "Converted to editable blocks.";
       const unread = created.flatMap(note => note.blocks).filter(block => !block.content.trim()).length;
       const caution = reader === "text" ? "" : created[0]?.reader !== "code" ? "This API has no Code reading, so the page was read as normal handwriting."
-        : `Read with experimental Code OCR: check every line against the scan.${unread ? ` ${unread} ${unread > 1 ? "lines" : "line"} could not be read and ${unread > 1 ? "were" : "was"} left empty.` : ""}`;
-      setMessage([summary, caution, source ? pageNotice(source) : ""].filter(Boolean).join(" "));
+        : "Read with experimental Code OCR: check every line against the scan.";
+      const left = unread ? `${unread} ${unread > 1 ? "lines" : "line"} could not be read and ${unread > 1 ? "were" : "was"} left empty.` : "";
+      setMessage([summary, caution, left, source ? pageNotice(source) : ""].filter(Boolean).join(" "));
       setReader("text"); // Code is chosen for one import at a time
     } catch { setMessage("The upload did not finish. Check that the local API is running, then try again."); }
     finally { setBusy(false); input.value = ""; } // cleared so the same file can be picked again
@@ -318,7 +319,7 @@ export default function Home() {
               <div className="fold" />
               <div className="thumb"><img src={`${API}/uploads/${note.image_path}`} alt="" /></div>
               <h5>{note.title}</h5>
-              <p>{truncate(note.blocks[0]?.content || "(no text detected)", 92)}</p>
+              <p>{truncate(note.blocks.find(block => block.content.trim())?.content || "(no text detected)", 92)}</p>
               <div className="tags">
                 {reviewReasons(note, flags).map(reason => <span key={reason} className="tag review-reason">{reason}</span>)}
                 {note.subject && <span className="tag" style={{ border: "1px solid var(--color-accent)", color: "var(--color-accent)" }}>{note.subject}</span>}

@@ -15,11 +15,15 @@ import numpy as np
 from PIL import Image, ImageEnhance, ImageOps
 
 try:
-    from .line_layout import around, lines_on, straighten, tilt, turn
+    from .line_layout import _ink, _without_rules, covers, ink_line_boxes, straighten, tilt, turn
+    from .piece_layout import around, join_near, lines_on, rows
     from .punctuation import close_punctuation
+    from .strips import like_writing, looping, parts, unmerge, within
 except ImportError:  # Supports `python backend/app.py`.
-    from line_layout import around, lines_on, straighten, tilt, turn
+    from line_layout import _ink, _without_rules, covers, ink_line_boxes, straighten, tilt, turn
+    from piece_layout import around, join_near, lines_on, rows
     from punctuation import close_punctuation
+    from strips import like_writing, looping, parts, unmerge, within
 
 
 class ModelUnavailable(RuntimeError):
@@ -32,6 +36,7 @@ def clean_page(image: Image.Image) -> Image.Image:
 
 
 BASE_MODEL = "microsoft/trocr-small-handwritten"
+MOST_TOKENS = 96  # far more than a line of writing needs
 
 
 @lru_cache(maxsize=1)
@@ -107,21 +112,33 @@ def upright(photo: Image.Image) -> Image.Image:
     return photo
 
 
-def detect_lines(page: Image.Image) -> list[list[tuple[int, int, int, int]]]:
-    """Written lines in reading order, each as its pieces from left to right with wide gaps between them."""
-    if os.environ.get("DOOOODLE_OCR_LAYOUT") == "paddle":
-        return [[box] for box in sorted(find_text(page), key=lambda box: (box[1], box[0]))]
-    return lines_on(page, find_text(page))
-
-
 def detect_line_boxes(page: Image.Image) -> list[tuple[int, int, int, int]]:
-    return [around(line) for line in detect_lines(page)]
+    """Use whole lines found from the ink; keep Paddle's boxes and order when they are not a safe choice."""
+    found = detector().ocr(np.asarray(page.convert("RGB")), cls=True)[0] or []
+    boxes = []
+    for item in found:
+        points = np.asarray(item[0], dtype=int)
+        left, top = points.min(axis=0)
+        right, bottom = points.max(axis=0)
+        boxes.append((int(left), int(top), int(right + 1), int(bottom + 1)))
+    if os.environ.get("DOOOODLE_OCR_LAYOUT") != "paddle":
+        lines = [line for line in ink_line_boxes(page) or [] if line[1] < line[3]]  # crowded rows can end above their own top
+        if lines and covers(lines, boxes):  # never give up text that Paddle did find
+            return lines
+    return boxes
 
 
-def recognize_crops(
+def detect_lines(page: Image.Image) -> list[list[tuple[int, int, int, int]]]:
+    """Lines to read, each as its pieces from left to right. DOOOODLE_OCR_LAYOUT=pieces tries the experimental layout."""
+    if os.environ.get("DOOOODLE_OCR_LAYOUT") == "pieces":
+        return lines_on(page, find_text(page))
+    return [[box] for box in detect_line_boxes(page)]
+
+
+def read_crops(
     page: Image.Image, boxes: list[tuple[int, int, int, int]]
-) -> list[str]:
-    """Recognize each crop, preserving empty outputs for diagnostic accounting."""
+) -> list[tuple[str, bool]]:
+    """Read each crop with the handwriting model. Also tell whether it came to an end, rather than being cut off."""
     import torch
 
     processor, model, device = recognizer()
@@ -130,16 +147,76 @@ def recognize_crops(
         crop = page.crop(box).convert("RGB")
         pixels = processor(images=crop, return_tensors="pt").pixel_values.to(device)
         with torch.inference_mode():
-            tokens = model.generate(pixels, max_new_tokens=96)
-        lines.append(close_punctuation(processor.batch_decode(tokens, skip_special_tokens=True)[0].strip()))
+            tokens = model.generate(pixels, max_new_tokens=MOST_TOKENS)
+        text = processor.batch_decode(tokens, skip_special_tokens=True)[0].strip()
+        lines.append((close_punctuation(text), tokens.shape[-1] <= MOST_TOKENS))
     return lines
 
 
+def recognize_crops(
+    page: Image.Image, boxes: list[tuple[int, int, int, int]]
+) -> list[str]:
+    """Recognize each crop, preserving empty outputs for diagnostic accounting."""
+    return [text for text, _ in read_crops(page, boxes)]
+
+
+def look_closer(page: Image.Image, box: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
+    """What the detector finds in a strip on its own, at the size it is best at.
+
+    On a whole page it misses some large or widely spaced handwriting. The larger size is for strips of several lines.
+    """
+    strip = page.crop(box)
+    for height in (24, 64):
+        scale = min(height / strip.height, 860 / strip.width)
+        small = strip.resize((max(1, round(strip.width * scale)), max(1, round(strip.height * scale))), Image.LANCZOS)
+        alone = Image.new("L", (small.width + 100, 160), int(np.percentile(np.asarray(small), 80)))
+        down = 80 - small.height // 2
+        alone.paste(small, (50, down))
+        found = find_text(alone)
+        if sum(right - left for left, _, right, _ in found) > 0.1 * small.width:
+            return [(int(box[0] + (a - 50) / scale), int(box[1] + (b - down) / scale), int(box[0] + (c - 50) / scale), int(box[1] + (d - down) / scale)) for a, b, c, d in found]
+    return []
+
+
+def read_line(page: Image.Image, ink: np.ndarray, line: list[tuple[int, int, int, int]], found: list[tuple[int, int, int, int]]) -> list[str]:
+    """Text of a line, or of several if they were cut out as one. An empty string stands for something that could not be read."""
+    def read(box: tuple[int, int, int, int]) -> str:
+        text, ended = read_crops(page, [box])[0]
+        return text if ended and not looping(text) else ""
+
+    texts, unread = [""], False
+    for piece in line:
+        for i, strip in enumerate(unmerge(piece, within(piece, found) or look_closer(page, piece))):
+            if i:
+                texts.append("")
+            for box in parts(ink, strip):
+                seen = within(box, found) or look_closer(page, box)
+                if not seen and not like_writing(ink, box):
+                    unread = True
+                elif text := read(box):
+                    texts[-1] = f"{texts[-1]} {text}".strip()
+                else:  # it ran on: read only what the detector saw, one line at a time
+                    again = [[read(part) for part in row] for row in join_near(rows(seen))]
+                    unread = unread or not again or not all(map(all, again))
+                    again = [" ".join(filter(None, row)) for row in again]
+                    texts[-1:] = [" ".join(filter(None, (texts[-1], *again[:1]))), *again[1:]]
+    return [text for text in texts if text] + [""] * unread
+
+
 def transcribe(image: Image.Image) -> list[str]:
+    """Lines of text in reading order. An empty line marks a place that could not be read."""
     page = straighten(clean_page(image))
     lines = detect_lines(page)
-    read = iter(recognize_crops(page, [piece for line in lines for piece in line]))
-    return [text for line in lines if (text := " ".join(filter(None, [next(read) for _ in line])))]
+    if not lines:
+        return []
+    ink = _without_rules(_ink(np.asarray(page)))[0]
+    boxes, owned = [around(line) for line in lines], [[] for _ in lines]
+    for box in find_text(page):  # strips overlap, so give each piece of text to the nearest one that holds it
+        holds = [i for i, strip in enumerate(boxes) if within(strip, [box])]
+        if holds:
+            owned[min(holds, key=lambda i: abs(boxes[i][1] + boxes[i][3] - box[1] - box[3]))].append(box)
+    texts = [text for line, found in zip(lines, owned) for text in read_line(page, ink, line, found)]
+    return [text for text, before in zip(texts, ["some text", *texts]) if text or before]  # one mark for each unread place
 
 
 def transcribe_code(photo: Image.Image, *, boosted: bool = False) -> list[str]:
